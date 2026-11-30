@@ -84,10 +84,13 @@ A suíte `scripts/suite_testes_rack.py` valida a publicação MQTT com mTLS na p
 - **Certificados mTLS:** `MQTT_CA_FILE=/app/certs/ca.crt`, `MQTT_CERT_FILE=/app/certs/zabbix-client.crt` e `MQTT_KEY_FILE=/app/certs/zabbix-client.key` via `.env`.
 - **Triggers:** `TRIGGER_TEMP_ID=25233`, `TRIGGER_PORTA_ID=25232`, `TRIGGER_INVASAO_ID=25231` (`POLL_TIMEOUT_SEC=90`).
 
+### Execução via Docker (`make e2e-image` e `make test-e2e`)
+
+A suíte utiliza a imagem leve definida em `Dockerfile.e2e` (`debian:bookworm-slim` com `mosquitto-clients`, `python3`, `python3-requests`, `python3-dotenv` e `ca-certificates`) e o runner `scripts/run_e2e_docker.sh` para evitar reinstalação de pacotes e problemas de aspas/.ONESHELL no UCRT64:
+
 ```bash
-MSYS_NO_PATHCONV=1 docker run --rm --network monitoramento-cpd_cpd-net \
-  -v "/c/Users/Admin/Desktop/monitoramento-cpd:/app" -w /app \
-  --env-file .env \
-  -e ZABBIX_URL="http://zabbix-web:8080/api_jsonrpc.php" \
-  -e MQTT_CONTAINER="cpd-mosquitto" \
-  debian:bookworm-slim bash -c "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq mosquitto-clients python3 python3-requests python3-dotenv >/dev/null && python3 scripts/suite_testes_rack.py"EOF
+make e2e-image
+make test-e2e
+```
+
+Variáveis opcionais (`.env` ou ambiente): `E2E_DOCKER_NETWORK` (padrão `monitoramento-cpd_cpd-net`), `MQTT_CONTAINER` (padrão `cpd-mosquitto`) e `E2E_DOCKER_IMAGE` (padrão `monitoramento-cpd-e2e:latest`).
