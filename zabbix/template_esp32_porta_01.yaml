@@ -1,7 +1,7 @@
 zabbix_export:
   version: '7.0'
   host_groups:
-    - uuid: 6dcfbb475d3c406ba23c13fb6b322d2a
+    - uuid: 77766872bbc743e29cbe119cfc8cb3a2
       name: CPD
   hosts:
     - host: esp32-porta-01

@@ -96,27 +96,31 @@ class ZabbixClient:
 
 
 def publish_mqtt(payload_dict: dict, retain: bool = True) -> None:
-    if not shutil.which("docker"):
-        raise RuntimeError("Binário 'docker' não encontrado no PATH.")
+    if not shutil.which("mosquitto_pub"):
+        raise RuntimeError("Binário 'mosquitto_pub' não encontrado no PATH.")
 
     raw_json = json.dumps(payload_dict, separators=(",", ":"))
+    ca_file = os.getenv("MQTT_CA_FILE", "/app/.certs_tmp/ca.crt")
+    cert_file = os.getenv("MQTT_CERT_FILE", "/app/.certs_tmp/zabbix-client.crt")
+    key_file = os.getenv("MQTT_KEY_FILE", "/app/.certs_tmp/zabbix-client.key")
+
     cmd = [
-        "docker", "exec", MQTT_CONTAINER,
         "mosquitto_pub",
-        "-h", "localhost",
+        "-h", MQTT_CONTAINER,
         "-p", str(MQTT_PORT),
     ]
     if MQTT_PORT == 8883:
         cmd.extend([
-            "--cafile", CONTAINER_CA_FILE,
-            "--cert", CONTAINER_CERT_FILE,
-            "--key", CONTAINER_KEY_FILE,
+            "--cafile", ca_file,
+            "--cert", cert_file,
+            "--key", key_file,
         ])
     cmd.extend(["-t", MQTT_TOPIC, "-m", raw_json])
     if retain:
         cmd.append("-r")
 
     subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=15)
+
 
 
 def wait_for_item(client: ZabbixClient, itemid: str, predicate, label: str, timeout: int = POLL_TIMEOUT_SEC) -> str:
