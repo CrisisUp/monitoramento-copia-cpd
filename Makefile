@@ -189,7 +189,7 @@ export ZABBIX_TRIGGERS ?= 25233 25232 25231
 
 .PHONY: zabbix-triggers-ok
 
-zabbix-triggers-ok: .ONESHELL
+zabbix-triggers-ok:
 	@python3 - <<'PY'
 	import json, os, sys, urllib.request
 
