@@ -89,6 +89,7 @@ A suíte `scripts/suite_testes_rack.py` valida a publicação MQTT com mTLS na p
 A suíte utiliza a imagem leve definida em `Dockerfile.e2e` (`debian:bookworm-slim` com `mosquitto-clients`, `python3`, `python3-requests`, `python3-dotenv` e `ca-certificates`) e o runner `scripts/run_e2e_docker.sh` para evitar reinstalação de pacotes e problemas de aspas/.ONESHELL no UCRT64:
 
 ```bash
+
 make e2e-image
 make test-e2e
 ```
