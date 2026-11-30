@@ -1,196 +1,48 @@
 <!DOCTYPE html>
-<html>
+<html lang="pt-BR">
 <head>
-    <meta charset="UTF-8">
-    <title>NOC 3D</title>
-    <style>
-        html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #15181d; }
-        #three-container { position: absolute; inset: 0; width: 100%; height: 100%; }
-        .mock-badge {
-            position: absolute; top: 12px; left: 12px; z-index: 100;
-            padding: 6px 12px; border-radius: 3px;
-            font: 11px monospace; color: #8e959e;
-            background: rgba(17, 18, 23, 0.85);
-            border: 1px solid #2c3038;
-            pointer-events: none;
-        }
-        .mock-badge.erro { color: #f2495c; border-color: #f2495c; }
-    </style>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NOC 3D — Monitoramento CPD</title>
+
+  <link rel="icon" href="data:," />
+
+  <script>
+    window.__NOC_CONFIG__ = {
+      forcarMock: true,
+      hostname: 'esp32-cpd',
+      ambiente: 'CPD',
+      ip: '192.168.1.50',
+      intervaloMs: 3000,
+    };
+  </script>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three.module.min.js",
+        "three/addons/": "./vendor/jsm/"
+      }
+    }
+  </script>
+
+  <link rel="stylesheet" href="./css/noc3d.css" />
 </head>
 <body>
-    <div id="three-container"></div>
-    <div class="mock-badge" id="badge">Conectando ao Zabbix...</div>
+  <header class="noc-topbar">
+    <div class="noc-brand">
+      <span class="noc-title">NOC 3D — CPD</span>
+    </div>
 
-    <script type="module">
-        import { criarCena } from './cena3d.js';
+    <div class="noc-status-bar">
+      <span id="noc-badge" class="badge conectando" role="status" aria-live="polite">
+        CONECTANDO
+      </span>
+    </div>
+  </header>
 
-        const container = document.getElementById('three-container');
-        const badge = document.getElementById('badge');
-        const cena = criarCena(container);
+  <main id="noc-canvas-container" class="noc-viewport" aria-label="Cena 3D do CPD"></main>
 
-        // ============================================================
-        // CONFIGURAÇÃO
-        // ============================================================
-        // Usa o proxy do datasource do Grafana (sem CORS).
-        const ZABBIX_API = '/api/datasources/proxy/uid/zabbix/api_jsonrpc.php';
-        const ZABBIX_USER = 'Admin';
-        const ZABBIX_PASSWORD = 'zabbix';
-        const HOST_NAME = 'esp32-cpd';
-
-        // Schema (carregado uma vez)
-        let schemaStatus = null;
-
-        let authToken = null;
-        let hostId = null;
-
-        // ============================================================
-        // API DO ZABBIX (via proxy do Grafana)
-        // ============================================================
-        async function zabbixCall(method, params) {
-            const body = {
-                jsonrpc: '2.0',
-                method,
-                params,
-                id: 1,
-            };
-            if (authToken) body.auth = authToken;
-
-            const r = await fetch(ZABBIX_API, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                credentials: 'same-origin',
-                body: JSON.stringify(body),
-            });
-            if (!r.ok) {
-                throw new Error(`HTTP ${r.status} em ${method}`);
-            }
-            const data = await r.json();
-            if (data.error) throw new Error(`${method}: ${data.error.message}`);
-            return data.result;
-        }
-
-        async function login() {
-            authToken = await zabbixCall('user.login', {
-                username: ZABBIX_USER,
-                password: ZABBIX_PASSWORD,
-            });
-        }
-
-        async function getHost() {
-            const hosts = await zabbixCall('host.get', {
-                filter: { host: [HOST_NAME] },
-            });
-            if (!hosts.length) throw new Error(`Host '${HOST_NAME}' não encontrado`);
-            hostId = hosts[0].hostid;
-        }
-
-        async function getItems() {
-            const keys = [
-                'esp32.temp', 'esp32.umid', 'esp32.porta', 'esp32.modo',
-                'esp32.estado', 'esp32.distancia', 'esp32.invasoes',
-                'esp32.ambiente', 'esp32.luz', 'esp32.agua', 'esp32.energia'
-            ];
-            return await zabbixCall('item.get', {
-                hostids: hostId,
-                output: ['key_', 'lastvalue'],
-                filter: { key_: keys },
-            });
-        }
-
-        // ============================================================
-        // VALIDAÇÃO CONTRA O SCHEMA
-        // ============================================================
-        async function carregarSchema() {
-            try {
-                const r = await fetch('/public/grafana-custom/firmware/status-schema.json');
-                if (r.ok) {
-                    schemaStatus = await r.json();
-                    console.log('[NOC 3D] Schema carregado.');
-                } else {
-                    console.warn('[NOC 3D] Schema não disponível, validação desabilitada.');
-                }
-            } catch (e) {
-                console.warn('[NOC 3D] Erro ao carregar schema:', e.message);
-            }
-        }
-
-        // Validação manual (sem ajv, para não adicionar dependência)
-        function validarStatus(dados) {
-            if (!schemaStatus) return true;
-            const required = schemaStatus.required || [];
-            for (const campo of required) {
-                if (!(campo in dados)) {
-                    console.warn(`[NOC 3D] Campo faltando: ${campo}`);
-                    return false;
-                }
-            }
-            return true;
-        }
-
-        // ============================================================
-        // MONTAR DADOS
-        // ============================================================
-        function montarDados(items) {
-            const map = {};
-            for (const it of items) map[it.key_] = it.lastvalue;
-
-            const temp = parseFloat(map['esp32.temp']);
-            const umid = parseFloat(map['esp32.umid']);
-            const porta = map['esp32.porta'] === 'true' || map['esp32.porta'] === '1' ? 1 : 0;
-            const agua = map['esp32.agua'] === 'true' || map['esp32.agua'] === '1' ? 1 : 0;
-            const energia = map['esp32.energia'] === 'true' || map['esp32.energia'] === '1' ? 1 : 0;
-
-            return {
-                ambiente: {
-                    online: true,
-                    energia: isNaN(energia) ? 1 : energia,
-                    agua: isNaN(agua) ? 0 : agua,
-                    porta: porta,
-                    temperatura: isNaN(temp) ? null : temp,
-                    umidade: isNaN(umid) ? null : umid,
-                },
-                servidores: [
-                    { id: 'srv1', nome: 'SRV-01', estado: 'ok', cpu: 30 }
-                ],
-            };
-        }
-
-        // ============================================================
-        // LOOP
-        // ============================================================
-        async function loop() {
-            try {
-                if (!authToken) {
-                    await login();
-                    await getHost();
-                }
-                const items = await getItems();
-                const dados = montarDados(items);
-
-                // Validação manual (só loga, não bloqueia)
-                validarStatus(dados.ambiente);
-
-                cena.atualizar(dados);
-                const porta = dados.ambiente.porta === 1 ? 'porta aberta' : 'porta fechada';
-                const temp = dados.ambiente.temperatura != null ? `${dados.ambiente.temperatura}°C` : '--';
-                badge.textContent = `Zabbix | ${temp} | ${porta}`;
-                badge.classList.remove('erro');
-            } catch (e) {
-                console.error('[NOC 3D] Erro:', e.message);
-                badge.textContent = `Erro: ${e.message}`;
-                badge.classList.add('erro');
-                authToken = null;
-            }
-            setTimeout(loop, 5000);
-        }
-
-        // ============================================================
-        // INICIAR
-        // ============================================================
-        (async () => {
-            await carregarSchema();
-            loop();
-        })();
-    </script>
+  <script type="module" src="./js/main.js"></script>
 </body>
 </html>

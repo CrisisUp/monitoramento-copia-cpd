@@ -33,3 +33,12 @@ certs/
 # Relatórios locais da auditoria E2E
 reports/*.json
 backups/
+
+# --- noc3d (reorganizar-noc.sh) ---
+node_modules/
+coverage/
+playwright-report/
+test-results/
+.backup-noc-*/
+grafana/noc/config/zabbix.local.json
+grafana/noc/config/*.local.json

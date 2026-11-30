@@ -1,0 +1,123 @@
+/**
+ * @fileoverview Constantes, paletas e catálogo de cenários do NOC/CPD.
+ * Imports via importmap ('three' → ./vendor/three.module.min.js).
+ */
+import * as THREE from 'three';
+
+export const COR = Object.freeze({
+  ok: 0x73bf69, atencao: 0xff9830, alerta: 0xf2495c,
+  neutro: 0x6e7681, agua: 0x5ea8e6, info: 0x5794f2,
+});
+
+export const PALETA = Object.freeze({
+  fundo: 0x15181d, piso: 0x353a43, parede: 0x2b2f37,
+  rack: 0x101c2e, rackLateral: 0x172840, frente: 0x203554,
+  upsChassi: 0x132033, contorno: 0x080d14, metal: 0x8b93a0,
+  batenteNormal: 0x3a3f47, vidroRack: 0x7cb8e8,
+  visorFundo: '#0e1114', visorTextoNeutro: '#8b949e',
+  visorTextoOk: '#9fd89a', visorTextoAlerta: '#ff9830',
+  visorTextoSensor: '#d7dbe0',
+});
+
+export const RACK = Object.freeze({
+  x: 0.35, z: -2.15, largura: 0.66, altura: 2.05, profundidade: 1.0,
+  larguraEquipamento: 0.5, profundidadeEquipamento: 0.78,
+  maxServidores: 10, unidadeInicialServidores: 37,
+  passoUServidores: 2, alturaUServidores: 2,
+  unidadeInicialUps: 1, alturaUUps: 3,
+  cpuAlerta: 85, cpuAtencao: 70,
+});
+
+export const UNIDADE_U = 0.0445;
+export const BASE_PRIMEIRO_U = 0.09;
+export const FRENTE_EQUIPAMENTO = RACK.z + RACK.profundidade / 2 - 0.05;
+export const ALTURA_VISTA_ORTHO = 6.4;
+export const ESCALA_POCA_OCULTA = 0.001;
+export const ANGULO_PORTA_ABERTA = 1.2;
+export const ANGULO_PORTA_VIDRO_ABERTA = -1.35;
+export const LIMITE_HISTORICO_MANUTENCAO = 30;
+
+export const ANIMACAO = Object.freeze({
+  velocidadePulso: 0.45, velocidadeGota: 0.6,
+  alturaInicialGota: 2.3, offsetZGota: 0.25,
+  velocidadePortaSala: 3.0, velocidadePortaVidro: 3.2,
+  velocidadePocaAtiva: 0.6, velocidadePocaRecuo: 2.0,
+  fatorLuzPrincipalEmergencia: 0.35, fatorLuzCeuEmergencia: 0.4,
+  velocidadeLuzPrincipal: 2.0, velocidadeLuzCeu: 2.0,
+  velocidadeLuzEmergenciaApagar: 4.0,
+  luzEmergenciaBase: 10, luzEmergenciaOscilacao: 8,
+  velocidadeLuzEmergencia: 4,
+  rotacaoGiroflexCritico: 5.0, rotacaoGiroflexAviso: 2.5,
+  intensidadeGiroflexBase: 1.5,
+  frequenciaGiroflexCritico: 10, frequenciaGiroflexAviso: 5,
+  frequenciaPiscaSensor: 8,
+  intensidadeSensorAlertaAlto: 1.8,
+  intensidadeSensorAlertaBaixo: 0.2,
+  intensidadeSensorNormal: 1.4,
+});
+
+export const VISTA_INICIAL = Object.freeze({
+  alvo: new THREE.Vector3(-0.9, 0.85, -1.3),
+  direcao: new THREE.Vector3(0.55, 0.72, 1).normalize(),
+  distancia: 22, zoom: 1, minZoom: 0.6, maxZoom: 4,
+  dampingFactor: 0.08, minPolarAngle: 0.2, maxPolarAngle: 1.4,
+  minAzimuthAngle: -0.5, maxAzimuthAngle: 1.7,
+});
+
+export const CENARIOS_MANUTENCAO = Object.freeze({
+  preventiva_porta: Object.freeze({
+    descricao: 'Janela preventiva com porta aberta e servidor SRV-02 em manutenção',
+    abrirPortaRack: true,
+    ambiente: Object.freeze({ online: true, energia: 1, agua: 0, porta: 1, invasoes: 0, temperatura: 22.5, umidade: 47 }),
+    servidores: Object.freeze([
+      Object.freeze({ id: 'srv1', nome: 'SRV-01', estado: 'ok', cpu: 25 }),
+      Object.freeze({ id: 'srv2', nome: 'SRV-02', estado: 'atencao', cpu: 55 }),
+      Object.freeze({ id: 'srv3', nome: 'SRV-03', estado: 'ok', cpu: 28 }),
+    ]),
+    silenciarGiroflex: false,
+  }),
+  isolamento_vazamento: Object.freeze({
+    descricao: 'Contenção de umidade/vazamento próximo ao climatizador',
+    abrirPortaRack: false,
+    ambiente: Object.freeze({ online: true, energia: 1, agua: 1, porta: 0, invasoes: 0, temperatura: 25.8, umidade: 68 }),
+    servidores: Object.freeze([
+      Object.freeze({ id: 'srv1', nome: 'SRV-01', estado: 'ok', cpu: 30 }),
+      Object.freeze({ id: 'srv2', nome: 'SRV-02', estado: 'atencao', cpu: 72 }),
+      Object.freeze({ id: 'srv3', nome: 'SRV-03', estado: 'alerta', cpu: 90 }),
+    ]),
+    silenciarGiroflex: false,
+  }),
+  teste_ups_bateria: Object.freeze({
+    descricao: 'Teste de autonomia em bateria / simulação de queda de rede elétrica',
+    abrirPortaRack: false,
+    ambiente: Object.freeze({ online: true, energia: 0, agua: 0, porta: 0, invasoes: 0, temperatura: 24.0, umidade: 48 }),
+    servidores: Object.freeze([
+      Object.freeze({ id: 'srv1', nome: 'SRV-01', estado: 'alerta', cpu: 86 }),
+      Object.freeze({ id: 'srv2', nome: 'SRV-02', estado: 'atencao', cpu: 74 }),
+      Object.freeze({ id: 'srv3', nome: 'SRV-03', estado: 'ok', cpu: 32 }),
+    ]),
+    silenciarGiroflex: false,
+  }),
+  verificacao_acesso: Object.freeze({
+    descricao: 'Auditoria de sensor de acesso e contagem de invasões',
+    abrirPortaRack: false,
+    ambiente: Object.freeze({ online: true, energia: 1, agua: 0, porta: 0, invasoes: 1, temperatura: 22.0, umidade: 46 }),
+    servidores: Object.freeze([
+      Object.freeze({ id: 'srv1', nome: 'SRV-01', estado: 'alerta', cpu: 40 }),
+      Object.freeze({ id: 'srv2', nome: 'SRV-02', estado: 'ok', cpu: 29 }),
+      Object.freeze({ id: 'srv3', nome: 'SRV-03', estado: 'ok', cpu: 27 }),
+    ]),
+    silenciarGiroflex: false,
+  }),
+  normalizacao_pos_manutencao: Object.freeze({
+    descricao: 'Verificação final com porta fechada, energia estável e rack saudável',
+    abrirPortaRack: false,
+    ambiente: Object.freeze({ online: true, energia: 1, agua: 0, porta: 0, invasoes: 0, temperatura: 21.5, umidade: 45 }),
+    servidores: Object.freeze([
+      Object.freeze({ id: 'srv1', nome: 'SRV-01', estado: 'ok', cpu: 22 }),
+      Object.freeze({ id: 'srv2', nome: 'SRV-02', estado: 'ok', cpu: 26 }),
+      Object.freeze({ id: 'srv3', nome: 'SRV-03', estado: 'ok', cpu: 24 }),
+    ]),
+    silenciarGiroflex: true,
+  }),
+});

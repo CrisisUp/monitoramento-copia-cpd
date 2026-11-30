@@ -1,0 +1,1 @@
+{"preventiva_porta":{"descricao":"Janela preventiva","abrirPortaRack":true,"ambiente":{"online":true,"energia":1,"agua":0,"porta":1,"invasoes":0,"temperatura":22.5,"umidade":47},"servidores":[{"id":"srv1","nome":"SRV-01","estado":"ok","cpu":25}],"silenciarGiroflex":false}}
