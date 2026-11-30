@@ -31,7 +31,14 @@
 <body>
   <header class="noc-topbar">
     <div class="noc-brand">
-      <span class="noc-title">NOC 3D — CPD</span>
+      <span class="noc-title">NOC 3D</span>
+      <span class="noc-meta" id="noc-host-meta">esp32-cpd · CPD</span>
+    </div>
+
+    <div class="noc-controls" role="group" aria-label="Ações da cena 3D">
+      <button type="button" id="btn-manutencao" class="noc-btn">Manutenção</button>
+      <button type="button" id="btn-simular" class="noc-btn">Simular Cenário</button>
+      <button type="button" id="btn-atualizar-cena" class="noc-btn">Reaplicar</button>
     </div>
 
     <div class="noc-status-bar">
@@ -44,5 +51,123 @@
   <main id="noc-canvas-container" class="noc-viewport" aria-label="Cena 3D do CPD"></main>
 
   <script type="module" src="./js/main.js"></script>
+  <script type="module">
+    import { renderizarPainelManutencao } from './js/ui/painelManutencao.js';
+    import { notificar } from './js/ui/notificacoes.js';
+
+    const cfg = window.__NOC_CONFIG__ || {};
+    const metaEl = document.getElementById('noc-host-meta');
+    if (metaEl) {
+      metaEl.textContent = `${cfg.hostname || 'esp32-cpd'} · ${cfg.ambiente || 'CPD'}`;
+    }
+
+    const container = document.getElementById('noc-canvas-container');
+    const btnManut = document.getElementById('btn-manutencao');
+    const btnSimular = document.getElementById('btn-simular');
+    const btnReaplicar = document.getElementById('btn-atualizar-cena');
+
+    let cenariosCatalogo = {};
+    let chavesCenarios = ['preventiva_porta'];
+    let indiceCenario = 0;
+
+    async function carregarCenarios() {
+      try {
+        const resp = await fetch('./config/cenarios.manutencao.json', { cache: 'no-store' });
+        if (!resp.ok) return;
+        const dados = await resp.json();
+        if (dados && typeof dados === 'object') {
+          const chaves = Object.keys(dados);
+          if (chaves.length > 0) {
+            cenariosCatalogo = dados;
+            chavesCenarios = chaves;
+            indiceCenario = 0;
+          }
+        }
+      } catch {
+        // Mantém fallback padrão em modo offline/local
+      }
+    }
+
+    const lerEstadoManutencao = (cena) => {
+      if (typeof cena?.obterEstadoManutencao !== 'function') {
+        return { ativa: false };
+      }
+      const estado = cena.obterEstadoManutencao();
+      if (typeof estado === 'boolean') {
+        return { ativa: estado };
+      }
+      if (estado && typeof estado === 'object') {
+        const ativa = Boolean(estado.ativa ?? estado.ativo ?? estado.emManutencao);
+        return { ...estado, ativa };
+      }
+      return { ativa: false };
+    };
+
+    const sincronizarUI = () => {
+      const cena = window.__NOC_CENA__;
+      const estado = lerEstadoManutencao(cena);
+      const ativa = Boolean(estado.ativa);
+
+      if (btnManut) {
+        btnManut.classList.toggle('ativo', ativa);
+        btnManut.setAttribute('aria-pressed', String(ativa));
+        btnManut.textContent = ativa ? 'Sair Manutenção' : 'Manutenção';
+      }
+
+      renderizarPainelManutencao(container, estado);
+      return estado;
+    };
+
+    btnManut?.addEventListener('click', () => {
+      const cena = window.__NOC_CENA__;
+      if (!cena) return;
+      const atual = lerEstadoManutencao(cena);
+
+      if (atual.ativa && typeof cena.sairManutencao === 'function') {
+        cena.sairManutencao();
+        sincronizarUI();
+        notificar(container, 'Modo manutenção encerrado', { tipo: 'sucesso' });
+      } else if (!atual.ativa && typeof cena.entrarManutencao === 'function') {
+        cena.entrarManutencao();
+        const novo = sincronizarUI();
+        notificar(
+          container,
+          novo.descricao || 'Modo manutenção ativado',
+          { tipo: 'aviso' }
+        );
+      }
+    });
+
+    btnSimular?.addEventListener('click', () => {
+      const cena = window.__NOC_CENA__;
+      if (typeof cena?.simularCenarioManutencao !== 'function') return;
+
+      const chave = chavesCenarios[indiceCenario % chavesCenarios.length];
+      indiceCenario = (indiceCenario + 1) % chavesCenarios.length;
+
+      cena.simularCenarioManutencao(chave);
+      const novo = sincronizarUI();
+      const descricaoCatalogo = cenariosCatalogo[chave]?.descricao;
+      notificar(
+        container,
+        novo.descricao || descricaoCatalogo || `Cenário ${chave} simulado`,
+        { tipo: 'aviso' }
+      );
+    });
+
+    btnReaplicar?.addEventListener('click', () => {
+      const cena = window.__NOC_CENA__;
+      const ultima = window.__NOC_ULTIMA_TELEMETRIA__;
+      if (typeof cena?.atualizar === 'function' && ultima) {
+        cena.atualizar(ultima);
+        notificar(container, 'Última telemetria reaplicada na cena', { tipo: 'sucesso' });
+      }
+    });
+
+    window.addEventListener('load', async () => {
+      await carregarCenarios();
+      setTimeout(sincronizarUI, 250);
+    });
+  </script>
 </body>
 </html>

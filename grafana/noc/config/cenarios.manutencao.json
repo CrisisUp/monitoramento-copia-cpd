@@ -1,1 +1,110 @@
-{"preventiva_porta":{"descricao":"Janela preventiva","abrirPortaRack":true,"ambiente":{"online":true,"energia":1,"agua":0,"porta":1,"invasoes":0,"temperatura":22.5,"umidade":47},"servidores":[{"id":"srv1","nome":"SRV-01","estado":"ok","cpu":25}],"silenciarGiroflex":false}}
+{
+  "preventiva_porta": {
+    "descricao": "Janela preventiva com abertura de porta do rack para inspeção física e cabeamento",
+    "abrirPortaRack": true,
+    "ambiente": {
+      "online": true,
+      "energia": 1,
+      "agua": 0,
+      "porta": 1,
+      "invasoes": 0,
+      "temperatura": 22.5,
+      "umidade": 47
+    },
+    "servidores": [
+      { "id": "srv1", "nome": "SRV-01", "estado": "ok", "cpu": 25 },
+      { "id": "srv2", "nome": "SRV-02", "estado": "ok", "cpu": 28 }
+    ],
+    "silenciarGiroflex": false
+  },
+  "limpeza_filtros_termica": {
+    "descricao": "Limpeza de filtros de poeira e dutos com elevação temporária de temperatura no corredor",
+    "abrirPortaRack": false,
+    "ambiente": {
+      "online": true,
+      "energia": 1,
+      "agua": 0,
+      "porta": 0,
+      "invasoes": 0,
+      "temperatura": 27.6,
+      "umidade": 43
+    },
+    "servidores": [
+      { "id": "srv1", "nome": "SRV-01", "estado": "alerta", "cpu": 64 },
+      { "id": "srv2", "nome": "SRV-02", "estado": "ok", "cpu": 31 }
+    ],
+    "silenciarGiroflex": true
+  },
+  "troca_fonte_nobreak": {
+    "descricao": "Manutenção em banco de baterias/UPS e fonte redundante com simulação de falha em um barramento",
+    "abrirPortaRack": true,
+    "ambiente": {
+      "online": true,
+      "energia": 0,
+      "agua": 0,
+      "porta": 1,
+      "invasoes": 0,
+      "temperatura": 23.4,
+      "umidade": 46
+    },
+    "servidores": [
+      { "id": "srv1", "nome": "SRV-01", "estado": "ok", "cpu": 22 },
+      { "id": "srv2", "nome": "SRV-02", "estado": "alerta", "cpu": 45 }
+    ],
+    "silenciarGiroflex": true
+  },
+  "teste_sensor_infiltracao": {
+    "descricao": "Teste funcional de sensor de umidade e piso elevado na área do ar-condicionado de precisão",
+    "abrirPortaRack": false,
+    "ambiente": {
+      "online": true,
+      "energia": 1,
+      "agua": 1,
+      "porta": 0,
+      "invasoes": 0,
+      "temperatura": 21.8,
+      "umidade": 58
+    },
+    "servidores": [
+      { "id": "srv1", "nome": "SRV-01", "estado": "ok", "cpu": 19 },
+      { "id": "srv2", "nome": "SRV-02", "estado": "ok", "cpu": 21 }
+    ],
+    "silenciarGiroflex": false
+  },
+  "auditoria_acesso_rfid": {
+    "descricao": "Validação de fechadura magnética, leitor de acesso e trilha de abertura durante ronda técnica",
+    "abrirPortaRack": true,
+    "ambiente": {
+      "online": true,
+      "energia": 1,
+      "agua": 0,
+      "porta": 1,
+      "invasoes": 1,
+      "temperatura": 22.9,
+      "umidade": 45
+    },
+    "servidores": [
+      { "id": "srv1", "nome": "SRV-01", "estado": "ok", "cpu": 27 },
+      { "id": "srv2", "nome": "SRV-02", "estado": "ok", "cpu": 24 }
+    ],
+    "silenciarGiroflex": true
+  },
+  "atualizacao_firmware_host": {
+    "descricao": "Atualização de firmware/BIOS e intervenção local em servidor com carga reduzida",
+    "abrirPortaRack": true,
+    "ambiente": {
+      "online": true,
+      "energia": 1,
+      "agua": 0,
+      "porta": 1,
+      "invasoes": 0,
+      "temperatura": 23.1,
+      "umidade": 46
+    },
+    "servidores": [
+      { "id": "srv1", "nome": "SRV-01", "estado": "manutencao", "cpu": 8 },
+      { "id": "srv2", "nome": "SRV-02", "estado": "ok", "cpu": 39 }
+    ],
+    "silenciarGiroflex": false
+  }
+}

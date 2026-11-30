@@ -1,14 +1,174 @@
-html, body {
-  margin: 0; padding: 0; width: 100%; height: 100%;
-  overflow: hidden; background: #15181d;
+:root {
+  --bg-app: #0f1217;
+  --bg-panel: #161b22;
+  --bg-hover: #212833;
+  --border-subtle: #2b323d;
+  --text-primary: #e6edf3;
+  --text-muted: #9da7b3;
+  --accent-mock: #e0b400;
+  --accent-online: #3fb950;
+  --accent-warn: #d29922;
+  --accent-error: #f85149;
+  --topbar-h: 46px;
 }
-#three-container { position: absolute; inset: 0; width: 100%; height: 100%; }
-.mock-badge {
-  position: absolute; top: 12px; left: 12px; z-index: 100;
-  padding: 6px 12px; border-radius: 3px;
-  font: 11px monospace; color: #8e959e;
-  background: rgba(17, 18, 23, 0.85);
-  border: 1px solid #2c3038;
-  pointer-events: none;
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
 }
-.mock-badge.erro { color: #f2495c; border-color: #f2495c; }
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--bg-app);
+  color: var(--text-primary);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+}
+
+.noc-topbar {
+  height: var(--topbar-h);
+  min-height: var(--topbar-h);
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-subtle);
+  z-index: 10;
+}
+
+.noc-brand {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.noc-title {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.noc-meta {
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.noc-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.noc-btn {
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-primary);
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.noc-btn:hover {
+  background: var(--bg-hover);
+}
+
+.noc-btn:focus-visible {
+  outline: 2px solid #58a6ff;
+  outline-offset: 2px;
+}
+
+.noc-btn.ativo {
+  color: #111418;
+  background: var(--accent-warn);
+  border-color: var(--accent-warn);
+}
+
+.noc-status-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  line-height: 1.2;
+  color: var(--text-primary);
+  background: rgba(157, 167, 179, 0.14);
+  border: 1px solid rgba(157, 167, 179, 0.35);
+  white-space: nowrap;
+  max-width: 48vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.badge:not(.mock):not(.erro) {
+  color: #a5f3b4;
+  background: rgba(63, 185, 80, 0.14);
+  border-color: rgba(63, 185, 80, 0.45);
+}
+
+.badge.mock {
+  color: #ffe373;
+  background: rgba(224, 180, 0, 0.16);
+  border-color: rgba(224, 180, 0, 0.5);
+}
+
+.badge.erro {
+  color: #ff9b96;
+  background: rgba(248, 81, 73, 0.18);
+  border-color: rgba(248, 81, 73, 0.55);
+}
+
+.noc-viewport {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  background: var(--bg-app);
+}
+
+.noc-viewport canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+@media (max-width: 680px) {
+  .noc-meta,
+  .noc-controls {
+    display: none;
+  }
+
+  .badge {
+    max-width: 65vw;
+  }
+}
