@@ -181,3 +181,68 @@ test-e2e: check-env ## Executa a suíte E2E do rack via Docker com --env-file .e
 	$(LOAD_DOTENV)
 	export E2E_DOCKER_NETWORK MQTT_CONTAINER E2E_DOCKER_IMAGE
 	bash scripts/run_e2e_docker.sh
+
+export ZABBIX_URL ?= http://localhost:8080/api_jsonrpc.php
+export ZABBIX_USER ?= Admin
+export ZABBIX_PASS ?= zabbix
+export ZABBIX_TRIGGERS ?= 25233 25232 25231
+
+.PHONY: zabbix-triggers-ok
+
+zabbix-triggers-ok:
+	@python3 - <<'PY'
+	import json, os, sys, urllib.request
+	
+	url = os.environ["ZABBIX_URL"]
+	user = os.environ["ZABBIX_USER"]
+	password = os.environ["ZABBIX_PASS"]
+	trigger_ids = [t.strip() for t in os.environ["ZABBIX_TRIGGERS"].replace(",", " ").split() if t.strip()]
+	
+	def rpc(payload, auth=None):
+	    headers = {"Content-Type": "application/json-rpc"}
+	    if auth:
+	        headers["Authorization"] = f"Bearer {auth}"
+	    req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
+	    with urllib.request.urlopen(req, timeout=10) as resp:
+	        data = json.loads(resp.read().decode("utf-8"))
+	    if "error" in data:
+	        raise RuntimeError(f"Zabbix RPC error: {data['error']}")
+	    return data["result"]
+	
+	token = rpc({
+	    "jsonrpc": "2.0",
+	    "method": "user.login",
+	    "params": {"username": user, "password": password},
+	    "id": 1,
+	})
+	
+	triggers = rpc({
+	    "jsonrpc": "2.0",
+	    "method": "trigger.get",
+	    "params": {
+	        "output": ["triggerid", "description", "value"],
+	        "triggerids": trigger_ids,
+	        "sortfield": "triggerid",
+	    },
+	    "id": 2,
+	}, auth=token)
+	
+	by_id = {str(item["triggerid"]): item for item in triggers}
+	failed = False
+	
+	for tid in trigger_ids:
+	    item = by_id.get(tid)
+	    if not item:
+	        print(f"[FAIL] Trigger {tid}: nao encontrada")
+	        failed = True
+	        continue
+	    val = str(item.get("value"))
+	    desc = item.get("description", "")
+	    if val == "0":
+	        print(f"[OK]   Trigger {tid} ({desc}): value=0 (OK)")
+	    else:
+	        print(f"[FAIL] Trigger {tid} ({desc}): value={val} (nao esta em OK)")
+	        failed = True
+	
+	sys.exit(1 if failed else 0)
+	PY
