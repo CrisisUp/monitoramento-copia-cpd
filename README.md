@@ -95,3 +95,49 @@ make test-e2e
 ```
 
 Variáveis opcionais (`.env` ou ambiente): `E2E_DOCKER_NETWORK` (padrão `monitoramento-cpd_cpd-net`), `MQTT_CONTAINER` (padrão `cpd-mosquitto`) e `E2E_DOCKER_IMAGE` (padrão `monitoramento-cpd-e2e:latest`).
+
+### Auditoria de triggers Zabbix (`make zabbix-triggers-ok`)
+
+Para verificar via API JSON-RPC do Zabbix se as triggers criticas (`25233`, `25232` e `25231`) estao em estado **OK** (`value=0`):
+
+```bash
+make zabbix-triggers-ok
+```
+
+Quando a porta `8080` do `cpd-zabbix-web` nao estiver exposta no host, execute a consulta dentro da rede Docker `monitoramento-cpd_cpd-net` usando a imagem `monitoramento-cpd-e2e:latest`:
+
+```bash
+docker run --rm --network monitoramento-cpd_cpd-net \
+  -e ZABBIX_URL="http://cpd-zabbix-web:8080/api_jsonrpc.php" \
+  -e ZABBIX_USER="Admin" \
+  -e ZABBIX_PASS="zabbix" \
+  -e ZABBIX_TRIGGERS="25233 25232 25231" \
+  monitoramento-cpd-e2e:latest python3 -c '
+import json, os, sys, urllib.request
+url = os.environ["ZABBIX_URL"]
+user = os.environ["ZABBIX_USER"]
+password = os.environ["ZABBIX_PASS"]
+ids = os.environ["ZABBIX_TRIGGERS"].split()
+def rpc(payload, auth=None):
+    h = {"Content-Type": "application/json-rpc"}
+    if auth: h["Authorization"] = f"Bearer {auth}"
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=h, method="POST")
+    with urllib.request.urlopen(req, timeout=10) as r:
+        d = json.loads(r.read().decode())
+    if "error" in d: raise RuntimeError(d["error"])
+    return d["result"]
+tok = rpc({"jsonrpc": "2.0", "method": "user.login", "params": {"username": user, "password": password}, "id": 1})
+tr = rpc({"jsonrpc": "2.0", "method": "trigger.get", "params": {"output": ["triggerid", "description", "value"], "triggerids": ids, "sortfield": "triggerid"}, "id": 2}, auth=tok)
+by_id = {str(x["triggerid"]): x for x in tr}
+fail = False
+for tid in ids:
+    it = by_id.get(tid)
+    if not it:
+        print(f"[FAIL] Trigger {tid}: nao encontrada"); fail = True
+    elif str(it.get("value")) == "0":
+        print(f"[OK] Trigger {tid} ({it.get('description', '')}): value=0")
+    else:
+        print(f"[FAIL] Trigger {tid}: value={it.get('value')}"); fail = True
+sys.exit(1 if fail else 0)
+'
+```
