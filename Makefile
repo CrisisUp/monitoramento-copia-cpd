@@ -33,7 +33,7 @@ define LOAD_DOTENV
 [ ! -f .env ] || { set -a; . ./.env; set +a; }
 endef
 
-.PHONY: help check-env setup setup-triggers sync-triggers up down restart reset test-e2e \
+.PHONY: help check-env setup setup-triggers sync-triggers up down restart reset test-e2e e2e-image \
         ps logs logs-z health backup \
         test-rack ci report-last mqtt-restore mqtt-status \
         noc3d dashboard zabbix grafana shell shell-mqtt lint clean
@@ -173,7 +173,11 @@ clean: ## Remove caches Python (__pycache__, .pyc) e temporários
 	@find . -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete
 	@echo "✅ Caches e temporários removidos."
 
+e2e-image: ## Constrói ou atualiza a imagem Docker leve do runner E2E
+	$(LOAD_DOTENV)
+	docker build -f Dockerfile.e2e -t "$${E2E_DOCKER_IMAGE:-monitoramento-cpd-e2e:latest}" .
+
 test-e2e: check-env ## Executa a suíte E2E do rack via Docker com --env-file .env
 	$(LOAD_DOTENV)
-	export E2E_DOCKER_NETWORK MQTT_CONTAINER
+	export E2E_DOCKER_NETWORK MQTT_CONTAINER E2E_DOCKER_IMAGE
 	bash scripts/run_e2e_docker.sh
