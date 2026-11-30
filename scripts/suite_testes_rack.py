@@ -100,9 +100,9 @@ def publish_mqtt(payload_dict: dict, retain: bool = True) -> None:
         raise RuntimeError("Binário 'mosquitto_pub' não encontrado no PATH.")
 
     raw_json = json.dumps(payload_dict, separators=(",", ":"))
-    ca_file = os.getenv("MQTT_CA_FILE", "/app/.certs_tmp/ca.crt")
-    cert_file = os.getenv("MQTT_CERT_FILE", "/app/.certs_tmp/zabbix-client.crt")
-    key_file = os.getenv("MQTT_KEY_FILE", "/app/.certs_tmp/zabbix-client.key")
+    ca_file = os.getenv("MQTT_CA_FILE", "/app/certs/ca.crt")
+    cert_file = os.getenv("MQTT_CERT_FILE", "/app/certs/zabbix-client.crt")
+    key_file = os.getenv("MQTT_KEY_FILE", "/app/certs/zabbix-client.key")
 
     cmd = [
         "mosquitto_pub",

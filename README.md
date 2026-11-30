@@ -76,3 +76,18 @@ Além do provisionamento de hosts, itens e triggers, o `configurar_zabbix.py` mo
 
 * **Supressão de Tempestade de Alertas:** todas as triggers operacionais (botão de pânico, invasão física, porta aberta e temperatura) dependem da trigger raiz `Sem telemetria MQTT há {$ESP32.SEM_DADOS}`, evitando alertas falsos em cascata durante quedas de energia ou rede. Na camada térmica, o aviso preventivo também depende da trigger crítica.
 * **Árvore de Services e SLA Mensal (99.9%):** triggers são roteadas automaticamente por tags semânticas (`climatizacao`, `seguranca-fisica` e `conectividade`) para os subdomínios de **`CPD - Infraestrutura Crítica`**, com apuração contínua de SLA mensal (`America/Sao_Paulo`).
+
+## Testes End-to-End (MQTT mTLS + Zabbix 7.0)
+
+A suíte `scripts/suite_testes_rack.py` valida a publicação MQTT com mTLS na porta `8883` (`cpd-mosquitto`), a ingestão via `mqtt_status.sh` no `zabbix-server`, os itens no Zabbix 7.0 e a transição `PROBLEM` -> `OK` das triggers (`25233`, `25232` e `25231`), gravando os relatórios em `reports/e2e_latest.json`.
+
+- **Certificados mTLS:** `MQTT_CA_FILE=/app/certs/ca.crt`, `MQTT_CERT_FILE=/app/certs/zabbix-client.crt` e `MQTT_KEY_FILE=/app/certs/zabbix-client.key` via `.env`.
+- **Triggers:** `TRIGGER_TEMP_ID=25233`, `TRIGGER_PORTA_ID=25232`, `TRIGGER_INVASAO_ID=25231` (`POLL_TIMEOUT_SEC=90`).
+
+```bash
+MSYS_NO_PATHCONV=1 docker run --rm --network monitoramento-cpd_cpd-net \
+  -v "/c/Users/Admin/Desktop/monitoramento-cpd:/app" -w /app \
+  --env-file .env \
+  -e ZABBIX_URL="http://zabbix-web:8080/api_jsonrpc.php" \
+  -e MQTT_CONTAINER="cpd-mosquitto" \
+  debian:bookworm-slim bash -c "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq mosquitto-clients python3 python3-requests python3-dotenv >/dev/null && python3 scripts/suite_testes_rack.py"EOF
