@@ -30,10 +30,10 @@ TIMESTAMP       := $(shell date +%Y%m%d_%H%M%S)
 
 # Carrega .env sem sobrescrever variáveis já exportadas pela CLI
 define LOAD_DOTENV
-[ ! -f .env ] || { set -a; source .env; set +a; }
+[ ! -f .env ] || { set -a; . ./.env; set +a; }
 endef
 
-.PHONY: help check-env setup setup-triggers sync-triggers up down restart reset \
+.PHONY: help check-env setup setup-triggers sync-triggers up down restart reset test-e2e \
         ps logs logs-z health backup \
         test-rack ci report-last mqtt-restore mqtt-status \
         noc3d dashboard zabbix grafana shell shell-mqtt lint clean
@@ -172,3 +172,8 @@ clean: ## Remove caches Python (__pycache__, .pyc) e temporários
 	@find . -type d -name '__pycache__' -prune -exec rm -rf {} +
 	@find . -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete
 	@echo "✅ Caches e temporários removidos."
+
+test-e2e: check-env ## Executa a suíte E2E do rack via Docker com --env-file .env
+	$(LOAD_DOTENV)
+	export E2E_DOCKER_NETWORK MQTT_CONTAINER
+	bash scripts/run_e2e_docker.sh
