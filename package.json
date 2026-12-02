@@ -2,11 +2,15 @@
   "name": "monitoramento-cpd",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "serve:noc": "http-server grafana/noc -p 5500 -c-1",
-    "test:js": "vitest run --dir tests/js/unit",
-    "test:noc:integracao": "vitest run tests/noc/js/integracao/ --environment jsdom",
-    "test:noc:integracao:watch": "vitest tests/noc/js/integracao/ --environment jsdom"
+    "test": "vitest run",
+    "test:js": "vitest run tests/js/unit",
+    "test:noc:integracao": "vitest run tests/noc/js/integracao/",
+    "test:noc:integracao:watch": "vitest tests/noc/js/integracao/"
   },
   "devDependencies": {
     "vitest": "^2.0.0",

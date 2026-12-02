@@ -22,6 +22,14 @@ Stack de monitoramento, seguranca fisica e observabilidade para o CPD, integrada
     python diag_zabbix.py
     pytest -v
 
+### Testes unitários (Python + JS)
+
+    python -m pip install -r requirements-dev.txt   # pytest, pytest-mock, ruff, ...
+    pytest -v
+    npm ci && npm test                              # vitest (config em vitest.config.js)
+
+O CI (`.github/workflows/lint.yml`) roda os mesmos passos: `make lint`, `pytest` e `npm test`.
+
 ### Automação de Triggers e Testes E2E (`Makefile`)
 
 - `make setup-triggers` — Executa `scripts/criar_triggers_rack.py` para provisionar as triggers no host `esp32-rack-01`.
