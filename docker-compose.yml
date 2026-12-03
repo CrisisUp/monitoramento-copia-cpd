@@ -7,14 +7,13 @@ services:
   # ---------------------------------------------------------------
   # Broker MQTT local (1883 interno/legado + 8883 mTLS + 9001 WS)
   # ---------------------------------------------------------------
-  
   mosquitto:
     image: eclipse-mosquitto:2.0
     container_name: cpd-mosquitto
     restart: unless-stopped
     ports:
       - "1883:1883"
-      - "8884:8883"
+      - "8883:8883"
       - "9001:9001"
     volumes:
       - ./mosquitto/config:/mosquitto/config:ro
@@ -30,7 +29,6 @@ services:
       timeout: 5s
       retries: 5
       start_period: 10s
-
 
   # ---------------------------------------------------------------
   # Banco de dados do Zabbix
@@ -82,16 +80,16 @@ services:
         condition: service_healthy
     networks:
       - cpd-net
-
-  # ---------------------------------------------------------------
-  # Zabbix Web — interface + API
-  # ---------------------------------------------------------------
     healthcheck:
       test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/127.0.0.1/10051' >/dev/null 2>&1 || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 5
       start_period: 15s
+
+  # ---------------------------------------------------------------
+  # Zabbix Web — interface + API
+  # ---------------------------------------------------------------
   zabbix-web:
     image: zabbix/zabbix-web-nginx-pgsql:alpine-7.0-latest
     container_name: cpd-zabbix-web
@@ -123,7 +121,7 @@ services:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_ANALYTICS_REPORTING_ENABLED: "false"
-      GF_INSTALL_PLUGINS: "alexanderzobnin-zabbix-app, marcusolsson-dynamictext-panel"
+      GF_INSTALL_PLUGINS: "alexanderzobnin-zabbix-app,marcusolsson-dynamictext-panel"
       GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS: "alexanderzobnin-zabbix-app,marcusolsson-dynamictext-panel"
     ports:
       - "3000:3000"

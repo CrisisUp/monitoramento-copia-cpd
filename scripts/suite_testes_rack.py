@@ -17,7 +17,7 @@ from pathlib import Path
 
 ZABBIX_URL = os.getenv("ZABBIX_URL", "http://localhost:8080/api_jsonrpc.php")
 ZABBIX_USER = os.getenv("ZABBIX_USER", "Admin")
-ZABBIX_PASSWORD = os.getenv("ZABBIX_PASSWORD", "zabbix")
+ZABBIX_PASSWORD = os.getenv("ZABBIX_PASSWORD") or os.getenv("ZABBIX_PASS", "zabbix")
 ZABBIX_TOKEN = os.getenv("ZABBIX_TOKEN", "").strip()
 HOST_NAME = os.getenv("ZABBIX_HOST", "esp32-rack-01")
 

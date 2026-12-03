@@ -2,7 +2,6 @@
 
 [![Lint & Unit Tests](https://github.com/CrisisUp/monitoramento-cpd/actions/workflows/lint.yml/badge.svg?branch=main)](https://github.com/CrisisUp/monitoramento-cpd/actions/workflows/lint.yml)
 
-
 > 📖 **História e Evolução Arquitetural:** Leia [docs/JORNADA.md](docs/JORNADA.md) para acompanhar a narrativa completa de como o projeto evoluiu de um único ESP32 na bancada até a observabilidade crítica com mTLS, IaC, CI/CD, Trigger Dependencies e SLA de 99.9%.
 Stack de monitoramento, seguranca fisica e observabilidade para o CPD, integrada via ponte MQTT mTLS (:8883) a arquitetura distribuida do Elo5System2 (elo5-mosquitto nos topicos elo5/esp32-porta-01/status e elo5/esp32-rack-01/status).
 
@@ -46,29 +45,27 @@ Ao final de cada execução de `make test-rack` ou `make ci` (tanto em `PASS` qu
 - `reports/e2e_YYYYMMDD_HHMMSS.json` — histórico datado com status, duração, timestamps UTC, `eventid`s (`PROBLEM` e `OK`) e tempo de recuperação.
 - `reports/e2e_latest.json` — cópia sempre atualizada da última rodada (`schema_version: "1.0"`).
 
-```json
-{
-  "schema_version": "1.0",
-  "host": "esp32-rack-01",
-  "status": "PASS",
-  "started_at_utc": "2026-11-26T12:22:00.120411+00:00",
-  "finished_at_utc": "2026-11-26T12:22:18.842190+00:00",
-  "duration_seconds": 18.72,
-  "error": null,
-  "summary": { "total_triggers": 3, "passed": 3, "failed": 0 },
-  "triggers": [
     {
-      "triggerid": "25232",
-      "name": "Temperatura Crítica no Rack",
-      "problem_eventid": "4182",
-      "problem_timestamp_utc": "2026-11-26T12:22:03.000000+00:00",
-      "ok_eventid": "4183",
-      "ok_timestamp_utc": "2026-11-26T12:22:08.000000+00:00",
-      "recovery_seconds": 5
+      "schema_version": "1.0",
+      "host": "esp32-rack-01",
+      "status": "PASS",
+      "started_at_utc": "2026-11-26T12:22:00.120411+00:00",
+      "finished_at_utc": "2026-11-26T12:22:18.842190+00:00",
+      "duration_seconds": 18.72,
+      "error": null,
+      "summary": { "total_triggers": 3, "passed": 3, "failed": 0 },
+      "triggers": [
+        {
+          "triggerid": "25232",
+          "name": "Temperatura Crítica no Rack",
+          "problem_eventid": "4182",
+          "problem_timestamp_utc": "2026-11-26T12:22:03.000000+00:00",
+          "ok_eventid": "4183",
+          "ok_timestamp_utc": "2026-11-26T12:22:08.000000+00:00",
+          "recovery_seconds": 5
+        }
+      ]
     }
-  ]
-}
-```
 
 ### Triggers Monitoradas no Zabbix (`esp32-rack-01`)
 
@@ -82,8 +79,8 @@ Ao final de cada execução de `make test-rack` ou `make ci` (tanto em `PASS` qu
 
 Além do provisionamento de hosts, itens e triggers, o `configurar_zabbix.py` modela a dependência causal entre eventos e a visão executiva de disponibilidade no Zabbix 7.0:
 
-* **Supressão de Tempestade de Alertas:** todas as triggers operacionais (botão de pânico, invasão física, porta aberta e temperatura) dependem da trigger raiz `Sem telemetria MQTT há {$ESP32.SEM_DADOS}`, evitando alertas falsos em cascata durante quedas de energia ou rede. Na camada térmica, o aviso preventivo também depende da trigger crítica.
-* **Árvore de Services e SLA Mensal (99.9%):** triggers são roteadas automaticamente por tags semânticas (`climatizacao`, `seguranca-fisica` e `conectividade`) para os subdomínios de **`CPD - Infraestrutura Crítica`**, com apuração contínua de SLA mensal (`America/Sao_Paulo`).
+- **Supressão de Tempestade de Alertas:** todas as triggers operacionais (botão de pânico, invasão física, porta aberta e temperatura) dependem da trigger raiz `Sem telemetria MQTT há {$ESP32.SEM_DADOS}`, evitando alertas falsos em cascata durante queans de energia ou rede. Na camada térmica, o aviso preventivo também depende da trigger crítica.
+- **Árvore de Services e SLA Mensal (99.9%):** triggers são roteadas automaticamente por tags semânticas (`climatizacao`, `seguranca-fisica` e `conectividade`) para os subdomínios de **`CPD - Infraestrutura Crítica`**, com apuração contínua de SLA mensal (`America/Sao_Paulo`).
 
 ## Testes End-to-End (MQTT mTLS + Zabbix 7.0)
 
@@ -96,11 +93,8 @@ A suíte `scripts/suite_testes_rack.py` valida a publicação MQTT com mTLS na p
 
 A suíte utiliza a imagem leve definida em `Dockerfile.e2e` (`debian:bookworm-slim` com `mosquitto-clients`, `python3`, `python3-requests`, `python3-dotenv` e `ca-certificates`) e o runner `scripts/run_e2e_docker.sh` para evitar reinstalação de pacotes e problemas de aspas/.ONESHELL no UCRT64:
 
-```bash
-
-make e2e-image
-make test-e2e
-```
+    make e2e-image
+    make test-e2e
 
 Variáveis opcionais (`.env` ou ambiente): `E2E_DOCKER_NETWORK` (padrão `monitoramento-cpd_cpd-net`), `MQTT_CONTAINER` (padrão `cpd-mosquitto`) e `E2E_DOCKER_IMAGE` (padrão `monitoramento-cpd-e2e:latest`).
 
@@ -108,13 +102,12 @@ Variáveis opcionais (`.env` ou ambiente): `E2E_DOCKER_NETWORK` (padrão `monito
 
 Para verificar via API JSON-RPC do Zabbix se as triggers criticas (`25233`, `25232` e `25231`) estao em estado **OK** (`value=0`):
 
-```bash
-make zabbix-triggers-ok
-```
+    make zabbix-triggers-ok
 
 Quando a porta `8080` do `cpd-zabbix-web` nao estiver exposta no host, execute a consulta dentro da rede Docker `monitoramento-cpd_cpd-net` usando a imagem `monitoramento-cpd-e2e:latest`:
 
 ```bash
+
 docker run --rm --network monitoramento-cpd_cpd-net \
   -e ZABBIX_URL="http://cpd-zabbix-web:8080/api_jsonrpc.php" \
   -e ZABBIX_USER="Admin" \
