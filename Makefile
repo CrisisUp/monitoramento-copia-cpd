@@ -2,7 +2,7 @@
 # Makefile — monitoramento-cpd (Rack 01 CPD | Mosquitto mTLS + Zabbix 7.0)
 # ==============================================================================
 
-SHELL := /usr/bin/env bash
+SHELL := /bin/bash
 .SHELLFLAGS := -euo pipefail -c
 .ONESHELL:
 .DEFAULT_GOAL := help
@@ -20,7 +20,6 @@ MQTT_HOST       ?= localhost
 MQTT_PORT       ?= 8883
 MQTT_TOPIC      ?= elo5/esp32-rack-01/status
 
-ZABBIX_URL      ?= http://localhost:8080
 GRAFANA_URL     ?= http://localhost:3000
 NOC3D_URL       ?= http://localhost:8088/noc3d.html
 DASHBOARD_URL   ?= http://localhost:8088
@@ -117,8 +116,7 @@ test-rack: sync-triggers ## Sincroniza triggers e executa suíte E2E (Mosquitto 
 ci: lint test-rack ## Pipeline completo: validação estática (lint) + sincronização IaC + suíte E2E
 
 report-last: ## Exibe formatado no terminal o último relatório JSON em reports/e2e_latest.json
-	@test -f reports/e2e_latest.json || { echo "❌ Nenhum relatório encontrado em reports/e2e_latest.json. Rode make test-rack primeiro."; exit 1; }
-	@$(PYTHON) -c 'import json, pathlib; d = json.loads(pathlib.Path("reports/e2e_latest.json").read_text(encoding="utf-8")); s = d["summary"]; print("=" * 72); print(f"RELATÓRIO E2E — {d["host"]} | STATUS: {d["status"]} ({s["passed"]}/{s["total_triggers"]} triggers)"); print(f"Início UTC : {d["started_at_utc"]}"); print(f"Fim UTC    : {d["finished_at_utc"]} (duração: {d["duration_seconds"]}s)"); print("-" * 72); [print(f"  Trigger {tr["triggerid"]:<6} | PROBLEM={str(tr["problem_eventid"]):<6} | OK={str(tr["ok_eventid"]):<6} | rec={str(tr["recovery_seconds"])+"s":<5} | {tr["name"]}") for tr in d["triggers"]]; print("=" * 72)'
+	@$(PYTHON) scripts/report_last.py
 
 mqtt-restore: check-env ## Restaura payload baseline (23.4°C, porta fechada, 0 invasões) no tópico retido
 	$(LOAD_DOTENV)
@@ -190,7 +188,7 @@ export ZABBIX_TRIGGERS ?= 25233 25232 25231
 .PHONY: zabbix-triggers-ok
 
 zabbix-triggers-ok:
-	@python3 - <<'PY'
+	@$(PYTHON) - <<'PY'
 	import json, os, sys, urllib.request
 
 	url = os.environ["ZABBIX_URL"]

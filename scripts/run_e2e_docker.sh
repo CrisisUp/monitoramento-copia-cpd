@@ -4,7 +4,7 @@ set -euo pipefail
 E2E_NET="${E2E_DOCKER_NETWORK:-monitoramento-cpd_cpd-net}"
 MQTT_CONTAINER_NAME="${MQTT_CONTAINER:-cpd-mosquitto}"
 E2E_IMAGE="${E2E_DOCKER_IMAGE:-monitoramento-cpd-e2e:latest}"
-REPO_DIR="/c/Users/Admin/Desktop/monitoramento-cpd"
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 if ! docker image inspect "$E2E_IMAGE" >/dev/null 2>&1; then
   docker build -f Dockerfile.e2e -t "$E2E_IMAGE" .
