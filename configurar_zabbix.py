@@ -85,15 +85,27 @@ PP_DISCARD_UNCHANGED = 19
 ERR_DEFAULT = 0
 ERR_DISCARD = 1
 
+def macro_env(nome: str) -> str:
+    """Variável de ambiente que ajusta uma macro: {$TEMP.CRITICO} → ZBX_TEMP_CRITICO."""
+    return "ZBX_" + nome.strip("{$}").replace(".", "_")
+
+
+def _macro(nome: str, padrao: str) -> Tuple[str, str]:
+    return nome, os.getenv(macro_env(nome), padrao).strip() or padrao
+
+
+# Limiares e janelas. Este script é o dono deles: ajuste pelo .env (ex.:
+# ZBX_TEMP_CRITICO=30), nunca pela interface ou pela API, senão a próxima
+# execução desfaz a mudança. Padrões de temperatura e umidade = limiares do firmware.
 MACROS: List[Tuple[str, str]] = [
-    ("{$TEMP.ALERTA}", "28"),
-    ("{$TEMP.CRITICO}", "32"),
-    ("{$UMID.ALERTA}", "65"),
-    ("{$UMID.CRITICO}", "80"),
-    ("{$PORTA.TEMPO}", "1m"),
+    _macro("{$TEMP.ALERTA}", "28"),
+    _macro("{$TEMP.CRITICO}", "32"),
+    _macro("{$UMID.ALERTA}", "65"),
+    _macro("{$UMID.CRITICO}", "80"),
+    _macro("{$PORTA.TEMPO}", "1m"),
     # Heartbeat a cada 30 s: 2 min = 4 batidas perdidas.
-    ("{$ESP32.SEM_DADOS}", "2m"),
-    ("{$PONTE.TEMPO}", "1m"),
+    _macro("{$ESP32.SEM_DADOS}", "2m"),
+    _macro("{$PONTE.TEMPO}", "1m"),
 ]
 
 

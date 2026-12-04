@@ -6,6 +6,7 @@ dependências) e a idempotência dos upserts contra uma API simulada.
 """
 
 import json
+import os
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -319,3 +320,24 @@ def test_upsert_services_and_sla_cria_arvore_e_sla():
 )
 def test_normalize_zabbix_url(raw, expected):
     assert cz._normalize_zabbix_url(raw) == expected
+
+
+# ---------- MACROS ----------
+def test_macro_ajustavel_pelo_ambiente(monkeypatch):
+    assert cz.macro_env("{$TEMP.CRITICO}") == "ZBX_TEMP_CRITICO"
+    monkeypatch.setenv("ZBX_TEMP_CRITICO", "30")
+    assert cz._macro("{$TEMP.CRITICO}", "32") == ("{$TEMP.CRITICO}", "30")
+    monkeypatch.setenv("ZBX_TEMP_CRITICO", "  ")
+    assert cz._macro("{$TEMP.CRITICO}", "32") == ("{$TEMP.CRITICO}", "32")
+
+
+def test_padroes_de_clima_seguem_os_limiares_do_firmware():
+    """Os limiares padrão são os que o firmware envia em /ambiente (limiares)."""
+    limiares = json.loads((FIXTURES / "ambiente__normal.json").read_text(encoding="utf-8"))["limiares"]
+    padroes = {nome: valor for nome, valor in cz.MACROS}
+    if any(cz.macro_env(nome) in os.environ for nome, _ in cz.MACROS):
+        pytest.skip("macros ajustadas pelo ambiente")
+    assert float(padroes["{$TEMP.ALERTA}"]) == limiares["t_alert"]
+    assert float(padroes["{$TEMP.CRITICO}"]) == limiares["t_crit"]
+    assert float(padroes["{$UMID.ALERTA}"]) == limiares["u_alert"]
+    assert float(padroes["{$UMID.CRITICO}"]) == limiares["u_crit"]

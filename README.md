@@ -74,6 +74,8 @@ Ao final de cada execução de `make test-rack` ou `make ci` (tanto em `PASS` qu
 
 Definidas em `TRIGGERS` no `configurar_zabbix.py` (fonte única; os IDs variam por instalação, por isso a suíte E2E as localiza pelo nome).
 
+**Ajustar limiares:** defina no `.env` a variável da macro (`{$TEMP.CRITICO}` → `ZBX_TEMP_CRITICO=30`) e rode `make setup-triggers`. Não altere macros nem triggers pela interface do Zabbix: o `configurar_zabbix.py` é o dono delas e desfaz mudanças feitas por fora.
+
 | Trigger | Severidade | Expressão (resumo) |
 | :--- | :--- | :--- |
 | Coletor MQTT (Zabbix agent 2) indisponível | Alta | `last(zabbix[host,active_agent,available])=2` (ADR-010) |
