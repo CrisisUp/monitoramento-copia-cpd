@@ -2,27 +2,25 @@
  * @fileoverview Orquestrador principal do NOC 3D (grafana/noc/js/main.js):
  * lê configuração de window.__NOC_CONFIG__ e parâmetros da URL, inicializa
  * a cena 3D (via criarCena), vincula o badge de status e gerencia o loop
- * de polling com suporte a forcarMock e fallback automático ao mock.
+ * de polling. Dados simulados só com `?mock=1` (ADR-012).
  */
 
-import { criarClienteZabbix } from './integracao/zabbix.js';
+import { criarClienteZabbix, urlGrafana } from './integracao/zabbix.js';
 import { criarGeradorMock } from './integracao/mock.js';
 import { criarPolling } from './integracao/polling.js';
-import {
-  vincularBadge,
-  statusConectando,
-  statusMock,
-  statusErro,
-} from './integracao/status.js';
+import { vincularBadge, statusConectando } from './integracao/status.js';
 
 const CONFIG_PADRAO = Object.freeze({
-  hostname: 'esp32-cpd',
+  hostname: 'esp32-rack-01',
   ambiente: 'CPD',
-  ip: '192.168.1.50',
   intervaloMs: 3000,
   forcarMock: false,
-  zabbixUrl: 'api/datasources/proxy/1/api/jsonrpc',
+  // Endpoint do plugin Zabbix do Grafana: chama a API já autenticado (ADR-012).
+  // Relativo à raiz do Grafana, que pode estar num subcaminho (ex.: /grafana).
+  zabbixUrl: 'api/datasources/uid/zabbix/resources/zabbix-api',
   timeoutMs: 8000,
+  // Servidores físicos do rack (não monitorados: aparecem sem estado).
+  servidores: [{ id: 'srv1', nome: 'SRV-01' }],
 });
 
 function parseBooleano(valor, padrao = false) {
@@ -181,47 +179,25 @@ async function iniciarNoc3D() {
   prepararBadgeStatus();
   const cena = await inicializarCenaSegura(cfg);
 
-  const geradorMock = criarGeradorMock({
-    hostname: cfg.hostname,
-    ip: cfg.ip,
-    ambiente: cfg.ambiente,
-  });
-
   const cliente = criarClienteZabbix({
-    url: cfg.zabbixUrl,
+    url: urlGrafana(cfg.zabbixUrl, window.location.pathname),
     hostname: cfg.hostname,
     timeoutMs: cfg.timeoutMs,
   });
 
   if (cfg.forcarMock) {
-    statusMock();
-    console.info(
-      `[NOC 3D] forcarMock ativo para "${cfg.hostname}"; ignorando Zabbix.`
-    );
-  } else if (typeof cliente.descobrirHost === 'function') {
-    try {
-      await cliente.descobrirHost();
-    } catch (erro) {
-      const mensagem = erro instanceof Error ? erro.message : String(erro);
-      console.warn(`[NOC 3D] diagnóstico de host falhou: ${mensagem}`);
-      statusErro(mensagem);
-    }
+    console.warn('[NOC 3D] modo SIMULADO (?mock=1): a cena não mostra o rack real.');
   }
 
   const polling = criarPolling({
     cliente,
     hostname: cfg.hostname,
+    servidores: Array.isArray(cfg.servidores) ? cfg.servidores : [],
     intervaloMs: cfg.intervaloMs,
     forcarMock: cfg.forcarMock,
-    geradorMock,
+    geradorMock: cfg.forcarMock ? criarGeradorMock() : null,
     aoReceber: (dados) => {
       aplicarTelemetria(dados, cena);
-    },
-    aoErro: (erro, falhasConsecutivas) => {
-      const mensagem = erro instanceof Error ? erro.message : String(erro);
-      if (falhasConsecutivas === 1) {
-        statusErro(mensagem);
-      }
     },
   });
 

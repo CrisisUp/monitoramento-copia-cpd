@@ -8,11 +8,11 @@
   <link rel="icon" href="data:," />
 
   <script>
+    // Dados reais do Zabbix pelo plugin do Grafana (ADR-012). Para demonstrar
+    // sem Zabbix, abra com ?mock=1 (o badge avisa que é simulado).
     window.__NOC_CONFIG__ = {
-      forcarMock: true,
-      hostname: 'esp32-cpd',
+      hostname: 'esp32-rack-01',
       ambiente: 'CPD',
-      ip: '192.168.1.50',
       intervaloMs: 3000,
     };
   </script>
@@ -32,7 +32,7 @@
   <header class="noc-topbar">
     <div class="noc-brand">
       <span class="noc-title">NOC 3D</span>
-      <span class="noc-meta" id="noc-host-meta">esp32-cpd · CPD</span>
+      <span class="noc-meta" id="noc-host-meta">esp32-rack-01 · CPD</span>
     </div>
 
     <div class="noc-controls" role="group" aria-label="Ações da cena 3D">
@@ -58,7 +58,7 @@
     const cfg = window.__NOC_CONFIG__ || {};
     const metaEl = document.getElementById('noc-host-meta');
     if (metaEl) {
-      metaEl.textContent = `${cfg.hostname || 'esp32-cpd'} · ${cfg.ambiente || 'CPD'}`;
+      metaEl.textContent = `${cfg.hostname || 'esp32-rack-01'} · ${cfg.ambiente || 'CPD'}`;
     }
 
     const container = document.getElementById('noc-canvas-container');

@@ -1,37 +1,27 @@
 /**
- * @fileoverview Loop de leitura de telemetria do NOC 3D com suporte a modo
- * mock explícito ou fallback automático quando o Zabbix falha ou nega acesso,
- * mantendo o badge sincronizado entre MOCK e ONLINE.
+ * @fileoverview Loop de leitura do NOC 3D (ADR-012).
+ *
+ * - Modo real: lê o snapshot do Zabbix a cada intervalo. Se o Zabbix falha, a
+ *   cena vai para "sem dados" (nada de último estado congelado) e o badge diz
+ *   "Zabbix indisponível"; o loop segue tentando e volta sozinho.
+ * - Modo simulado: só com `forcarMock` (`?mock=1`), com badge próprio. Nunca é
+ *   ativado automaticamente.
  */
 
-import { criarGeradorMock } from './mock.js';
 import { montarDadosOperacionais } from './zabbix.js';
-import { statusMock, statusOnline } from './status.js';
+import { statusMock, statusOnline, statusSemTelemetria, statusErro } from './status.js';
 
 const INTERVALO_PADRAO_MS = 3000;
 const INTERVALO_MINIMO_MS = 250;
 
 /**
- * Extrai temperatura e estado da porta de um payload normalizado para o badge.
- * @param {Record<string, any>} payload
- * @returns {{ temp: number | string | undefined, porta: number | boolean | undefined }}
- */
-function extrairResumoBadge(payload) {
-  const amb = payload?.ambiente ?? {};
-  return {
-    temp: amb.temp_c ?? amb.temperatura,
-    porta: amb.porta,
-  };
-}
-
-/**
- * Cria um controlador de polling com fallback automático para o gerador mock.
  * @param {{
- *   cliente: { obterItens: () => Promise<Array<{ key_: string, lastvalue: unknown }>> },
+ *   cliente: { obterSnapshot: () => Promise<import('./zabbix.js').Snapshot> },
  *   hostname: string,
+ *   servidores?: Array<{ id?: string, nome?: string }>,
  *   intervaloMs?: number,
  *   forcarMock?: boolean,
- *   geradorMock?: ReturnType<typeof criarGeradorMock>,
+ *   geradorMock?: { proximoCiclo: () => import('./zabbix.js').Snapshot },
  *   aoReceber?: (dados: Record<string, unknown>) => void,
  *   aoErro?: (erro: unknown, falhasConsecutivas: number) => void,
  * }} opcoes
@@ -39,157 +29,83 @@ function extrairResumoBadge(payload) {
 export function criarPolling({
   cliente,
   hostname,
+  servidores = [],
   intervaloMs = INTERVALO_PADRAO_MS,
   forcarMock = false,
-  geradorMock = criarGeradorMock({ hostname }),
+  geradorMock = null,
   aoReceber,
   aoErro,
 }) {
-  if (!cliente || typeof cliente.obterItens !== 'function') {
-    throw new TypeError('criarPolling: cliente com obterItens() é obrigatório');
+  if (!cliente || typeof cliente.obterSnapshot !== 'function') {
+    throw new TypeError('criarPolling: cliente com obterSnapshot() é obrigatório');
+  }
+  if (forcarMock && (!geradorMock || typeof geradorMock.proximoCiclo !== 'function')) {
+    throw new TypeError('criarPolling: forcarMock exige geradorMock');
   }
 
-  const intervaloValido =
-    typeof intervaloMs === 'number' &&
-    Number.isFinite(intervaloMs) &&
-    intervaloMs >= INTERVALO_MINIMO_MS
-      ? intervaloMs
-      : INTERVALO_PADRAO_MS;
+  const intervalo =
+    Number.isFinite(intervaloMs) && intervaloMs >= INTERVALO_MINIMO_MS ? intervaloMs : INTERVALO_PADRAO_MS;
+  const usandoMock = Boolean(forcarMock);
 
   let timerId = null;
   let ativo = false;
-  let executandoCiclo = false;
+  let executando = false;
   let falhas = 0;
-  let usandoMock = Boolean(forcarMock);
-  let mockAvisadoNoCicloAtual = false;
 
-  /**
-   * Executa um tick do gerador mock, normaliza, atualiza o badge MOCK e notifica `aoReceber`.
-   * @returns {Record<string, unknown>}
-   */
-  function processarCicloMock() {
-    const itensMock = geradorMock.proximoCiclo();
-    const base = montarDadosOperacionais(itensMock, { hostname });
-    const payloadMock = {
-      ...base,
-      _mock: true,
-    };
-
-    const { temp, porta } = extrairResumoBadge(payloadMock);
-    statusMock(temp, porta);
-
-    if (typeof aoReceber === 'function') {
-      aoReceber(payloadMock);
-    }
-
-    return payloadMock;
+  function entregar(snapshot, extra) {
+    const dados = { ...montarDadosOperacionais(snapshot, { hostname, servidores }), ...extra };
+    aoReceber?.(dados);
+    return dados;
   }
 
-  /**
-   * Normaliza os itens recebidos do Zabbix real, atualiza o badge ONLINE e notifica `aoReceber`.
-   * @param {Array<{ key_: string, lastvalue: unknown }>} itens
-   * @returns {Record<string, unknown>}
-   */
-  function processarCicloReal(itens) {
-    const base = montarDadosOperacionais(itens, { hostname });
-    const payloadReal = {
-      ...base,
-      _mock: false,
-    };
-
-    const { temp, porta } = extrairResumoBadge(payloadReal);
-    statusOnline(temp, porta);
-
-    if (typeof aoReceber === 'function') {
-      aoReceber(payloadReal);
-    }
-
-    return payloadReal;
-  }
-
-  /**
-   * Executa um ciclo único de leitura (Zabbix real ou mock).
-   * @returns {Promise<Record<string, unknown> | null>}
-   */
   async function executarAgora() {
-    if (executandoCiclo) {
-      return null;
-    }
-
-    executandoCiclo = true;
+    if (executando) return null;
+    executando = true;
     try {
       if (usandoMock) {
-        return processarCicloMock();
+        const dados = entregar(geradorMock.proximoCiclo(), { _mock: true });
+        statusMock(dados.ambiente.temperatura, dados.ambiente.porta);
+        return dados;
       }
 
-      const itens = await cliente.obterItens();
+      const snapshot = await cliente.obterSnapshot();
+      if (falhas > 0) console.info('[NOC 3D] Zabbix respondeu de novo.');
       falhas = 0;
-      mockAvisadoNoCicloAtual = false;
-
-      return processarCicloReal(itens);
+      const dados = entregar(snapshot, { _mock: false });
+      if (dados.ambiente.online) {
+        statusOnline(dados.ambiente.temperatura, dados.ambiente.porta);
+      } else {
+        statusSemTelemetria(dados.problemas.lista);
+      }
+      return dados;
     } catch (erro) {
       falhas += 1;
-      usandoMock = true;
-
-      if (!mockAvisadoNoCicloAtual) {
-        const motivo = erro instanceof Error ? erro.message : String(erro);
-        console.warn(
-          `[NOC 3D] Zabbix indisponível (${motivo}); ativando modo mock.`
-        );
-        mockAvisadoNoCicloAtual = true;
-      }
-
-      if (typeof aoErro === 'function') {
-        aoErro(erro, falhas);
-      }
-
-      return processarCicloMock();
+      const motivo = erro instanceof Error ? erro.message : String(erro);
+      if (falhas === 1) console.warn(`[NOC 3D] Zabbix indisponível: ${motivo}`);
+      statusErro(motivo, falhas);
+      aoErro?.(erro, falhas);
+      // Sem Zabbix não se sabe o estado do rack: a cena mostra "sem dados".
+      return entregar(null, { _mock: false, _erro: motivo });
     } finally {
-      executandoCiclo = false;
+      executando = false;
     }
   }
 
-  /**
-   * Inicia o loop periódico de polling.
-   * @param {{ imediato?: boolean }} [opcoes]
-   */
   function iniciar({ imediato = true } = {}) {
     if (ativo) return;
     ativo = true;
-
-    if (imediato) {
-      void executarAgora();
-    }
-
+    if (imediato) void executarAgora();
     timerId = setInterval(() => {
-      if (!ativo) return;
-      void executarAgora();
-    }, intervaloValido);
+      if (ativo) void executarAgora();
+    }, intervalo);
   }
 
-  /**
-   * Interrompe o loop periódico de polling.
-   */
   function parar() {
     ativo = false;
     if (timerId !== null) {
       clearInterval(timerId);
       timerId = null;
     }
-  }
-
-  /**
-   * Alterna ou define explicitamente o uso do modo mock.
-   * @param {boolean} [habilitarMock]
-   * @returns {boolean}
-   */
-  function alternarMock(habilitarMock) {
-    usandoMock = typeof habilitarMock === 'boolean' ? habilitarMock : !usandoMock;
-    if (!usandoMock) {
-      falhas = 0;
-      mockAvisadoNoCicloAtual = false;
-    }
-    return usandoMock;
   }
 
   return {
@@ -205,6 +121,5 @@ export function criarPolling({
     iniciar,
     parar,
     executarAgora,
-    alternarMock,
   };
 }

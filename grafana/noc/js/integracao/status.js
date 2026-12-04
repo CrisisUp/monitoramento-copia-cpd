@@ -7,6 +7,7 @@
 const ESTADO = Object.freeze({
   CONECTANDO: 'conectando',
   ONLINE: 'online',
+  SEM_TELEMETRIA: 'sem_telemetria',
   MOCK: 'mock',
   ERRO: 'erro',
 });
@@ -31,6 +32,7 @@ function render(texto, { erro = false, mock = false } = {}) {
   if (!elementoBadge) return;
   elementoBadge.textContent = texto;
   elementoBadge.classList.toggle('erro', Boolean(erro));
+  elementoBadge.classList.toggle('conectando', estadoAtual === ESTADO.CONECTANDO);
   elementoBadge.classList.toggle('mock', Boolean(mock));
 }
 
@@ -41,10 +43,9 @@ function render(texto, { erro = false, mock = false } = {}) {
  * @returns {{ txtTemp: string, txtPorta: string }}
  */
 function formatarResumo(temp, porta) {
-  const numTemp = typeof temp === 'number' ? temp : Number(temp);
-  const txtTemp = Number.isFinite(numTemp) ? `${numTemp.toFixed(1)}°C` : '--';
-  const portaAberta = porta === 1 || porta === true || porta === '1' || porta === 'aberta';
-  const txtPorta = portaAberta ? 'porta aberta' : 'porta fechada';
+  const numTemp = typeof temp === 'number' ? temp : Number.NaN;
+  const txtTemp = Number.isFinite(numTemp) ? `${numTemp.toFixed(1)}°C` : '--°C';
+  const txtPorta = porta === 1 ? 'porta aberta' : porta === 0 ? 'porta fechada' : 'porta --';
   return { txtTemp, txtPorta };
 }
 
@@ -69,14 +70,24 @@ export function statusOnline(temp, porta) {
 }
 
 /**
- * Transita para "mock" quando os dados vêm do gerador simulado.
+ * Zabbix respondeu, mas o rack está sem telemetria (problema de conectividade).
+ * @param {string[]} [motivos] nomes das triggers ativas
+ */
+export function statusSemTelemetria(motivos = []) {
+  estadoAtual = ESTADO.SEM_TELEMETRIA;
+  const motivo = motivos.length > 0 ? motivos.join('; ') : 'nenhum dado recebido';
+  render(`Zabbix | rack sem telemetria: ${motivo}`, { erro: true, mock: false });
+}
+
+/**
+ * Transita para "mock" quando os dados vêm do gerador simulado (só com ?mock=1).
  * @param {number | null | undefined} temp
  * @param {number | boolean | null | undefined} porta
  */
 export function statusMock(temp, porta) {
   estadoAtual = ESTADO.MOCK;
   const { txtTemp, txtPorta } = formatarResumo(temp, porta);
-  render(`MOCK | ${txtTemp} | ${txtPorta}`, { erro: false, mock: true });
+  render(`SIMULADO (não é o rack real) | ${txtTemp} | ${txtPorta}`, { erro: false, mock: true });
 }
 
 /**
@@ -90,7 +101,7 @@ export function statusErro(mensagem, falhas = 1) {
   const msgLimpa = typeof mensagem === 'string' && mensagem.trim() !== ''
     ? mensagem.trim()
     : 'Falha desconhecida';
-  render(`Erro (${tentativas}): ${msgLimpa}`, { erro: true, mock: false });
+  render(`Zabbix indisponível (${tentativas}× seguidas): ${msgLimpa}`, { erro: true, mock: false });
 }
 
 /**

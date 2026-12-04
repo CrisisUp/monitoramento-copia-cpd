@@ -108,6 +108,14 @@ O broker local só aceita **mTLS na porta 8883** (no host: `MQTT_HOST_PORT`, pad
 
 Para inspecionar o broker com uma ferramenta externa, use `certs/ca.crt` com `certs/client.crt` e `certs/client.key` em `localhost:8883` (ou na `MQTT_HOST_PORT` definida no `.env`).
 
+## NOC 3D (ADR-012)
+
+`make noc3d` abre `<Grafana>/public/grafana-custom/noc/noc3d.html` (também embutido no dashboard "CPD 3D"). O painel lê o Zabbix pelo plugin do Grafana, com a sessão de quem está logado: nenhuma senha do Zabbix vai para a página. Ele mostra só o que o Zabbix sabe:
+
+- **Badge** no canto: `Zabbix | 24.1°C | porta fechada` (dado real), `rack sem telemetria: <trigger>` (ESP32, ponte ou coletor fora), `Zabbix indisponível (N×): <motivo>` (inclui HTTP 401 sem login no Grafana) ou `SIMULADO (não é o rack real)`.
+- **Alertas** da cena = problemas ativos do host (limiares do `.env`); dado ausente ou velho aparece como `--`, nunca com valor padrão.
+- **Demonstração sem Zabbix:** `noc3d.html?mock=1`.
+
 ## Testes End-to-End (MQTT mTLS + Zabbix 7.0)
 
 A suíte `scripts/suite_testes_rack.py` publica os **payloads reais do firmware** (`tests/fixtures/firmware/`) nos tópicos reais do broker local via mTLS e confere, cenário a cenário (`invasao`, `porta`, `clima`, `sensor`, `lwt`, `ambiente`, `heartbeat`), os itens e a transição `PROBLEM` -> `OK` das triggers, localizadas pelo nome a partir de `configurar_zabbix.py`. Enquanto roda, simula o `/ambiente` e o `/heartbeat` periódicos do firmware e, no fim, restaura as mensagens retidas anteriores. Relatório em `reports/e2e_latest.json`. **Injeta dados no host real: use em ambiente de teste.**

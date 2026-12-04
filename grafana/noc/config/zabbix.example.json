@@ -1,9 +1,0 @@
-{
-  "api": "/api/datasources/proxy/uid/zabbix/api_jsonrpc.php",
-  "usuario": "Admin",
-  "senha": "TROCAR",
-  "hostname": "esp32-cpd",
-  "intervaloMs": 5000,
-  "timeoutMs": 8000,
-  "schemaUrl": "/public/grafana-custom/firmware/status-schema.json"
-}

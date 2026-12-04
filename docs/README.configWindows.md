@@ -470,7 +470,7 @@ O que esperar: a sala 3D, com o badge mostrando dados reais do Zabbix.
 
 Se não aparecer:
 
-Verifique se o noc3d.html está usando o proxy do datasource (/api/datasources/proxy/uid/zabbix/...).
+O noc3d.html lê o Zabbix pelo plugin do Grafana (`<raiz>/api/datasources/uid/zabbix/resources/zabbix-api`, ADR-012) e calcula a raiz pelo próprio endereço, então funciona sob `/grafana`. O badge no canto diz a origem dos dados; "Zabbix indisponível: HTTP 401" significa que não há sessão do Grafana aberta no navegador.
 
 Verifique o Console (F12) para erros de CORS ou 404.
 

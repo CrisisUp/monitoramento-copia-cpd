@@ -1,6 +1,6 @@
 /**
- * @fileoverview Teste de integração para polling.js: fallback automático ao mock
- * após falha/negação do Zabbix, transição de badge MOCK/ONLINE e controle do loop.
+ * @fileoverview NOC 3D (ADR-012): loop de leitura e badge de status. Falha do
+ * Zabbix nunca vira dado simulado; simulado só quando pedido.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
@@ -13,7 +13,16 @@ import {
   ESTADO,
 } from '../../../../grafana/noc/js/integracao/status.js';
 
-describe('Integração NOC 3D — Polling e fallback automático para mock', () => {
+const AGORA = 1_800_000_000;
+const SAUDAVEL = {
+  itens: {
+    'esp32.temp': { valor: '24.1', clock: AGORA },
+    'esp32.porta': { valor: '1', clock: AGORA },
+  },
+  problemas: [],
+};
+
+describe('criarPolling', () => {
   let badge;
 
   beforeEach(() => {
@@ -21,6 +30,8 @@ describe('Integração NOC 3D — Polling e fallback automático para mock', () 
     badge = document.getElementById('noc-badge');
     vincularBadge(badge);
     statusConectando();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'info').mockImplementation(() => {});
   });
 
   afterEach(() => {
@@ -28,112 +39,93 @@ describe('Integração NOC 3D — Polling e fallback automático para mock', () 
     vi.restoreAllMocks();
   });
 
-  it('deve ativar o modo mock automaticamente quando obterItens() falhar com Not authorized.', async () => {
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const obterItens = vi
-      .fn()
-      .mockRejectedValue(new Error('host.get: Invalid params. — Not authorized.'));
-
-    const recebidos = [];
-    const erros = [];
-
-    const polling = criarPolling({
-      cliente: { obterItens },
-      hostname: 'esp32-cpd',
-      intervaloMs: 1000,
-      geradorMock: criarGeradorMock({
-        hostname: 'esp32-cpd',
-        ip: '192.168.1.50',
-        ambiente: 'CPD',
-      }),
-      aoReceber: (dados) => recebidos.push(dados),
-      aoErro: (erro, falhasConsecutivas) => erros.push({ erro, falhasConsecutivas }),
-    });
-
-    const primeiroPayload = await polling.executarAgora();
-    const segundoPayload = await polling.executarAgora();
-
-    expect(obterItens).toHaveBeenCalledTimes(1);
-    expect(polling.usandoMock).toBe(true);
-    expect(polling.falhas).toBe(1);
-    expect(erros).toHaveLength(1);
-    expect(erros[0].erro.message).toContain('Not authorized.');
-    expect(warnSpy).toHaveBeenCalledTimes(1);
-
-    expect(recebidos).toHaveLength(2);
-    expect(primeiroPayload._mock).toBe(true);
-    expect(segundoPayload._mock).toBe(true);
-    expect(primeiroPayload.hostname).toBe('esp32-cpd');
-    expect(segundoPayload.hostname).toBe('esp32-cpd');
-    expect(primeiroPayload.ambiente.nonce).not.toBe(segundoPayload.ambiente.nonce);
-
-    expect(obterEstadoStatus()).toBe(ESTADO.MOCK);
-    expect(badge.classList.contains('mock')).toBe(true);
-    expect(badge.textContent).toContain('MOCK');
-  });
-
-  it('deve iniciar direto em mock sem chamar obterItens() quando forcarMock for true', async () => {
-    const obterItens = vi.fn().mockRejectedValue(new Error('não deveria ser chamado'));
-    const recebidos = [];
-
-    const polling = criarPolling({
-      cliente: { obterItens },
-      hostname: 'esp32-cpd',
-      forcarMock: true,
-      aoReceber: (dados) => recebidos.push(dados),
-    });
-
-    const payload = await polling.executarAgora();
-
-    expect(obterItens).not.toHaveBeenCalled();
-    expect(polling.usandoMock).toBe(true);
-    expect(polling.falhas).toBe(0);
-    expect(payload._mock).toBe(true);
-    expect(recebidos).toHaveLength(1);
-    expect(obterEstadoStatus()).toBe(ESTADO.MOCK);
-  });
-
-  it('deve executar ciclos periódicos com iniciar/parar e alternar de MOCK para ONLINE com alternarMock(false)', async () => {
-    vi.useFakeTimers();
-
-    const itensReal = [
-      { key_: 'esp32.ambiente', lastvalue: 'CPD' },
-      { key_: 'esp32.temp_c', lastvalue: 22.5 },
-      { key_: 'esp32.umid_pct', lastvalue: 45.0 },
-      { key_: 'esp32.porta', lastvalue: 0 },
-    ];
-    const obterItens = vi.fn().mockResolvedValue(itensReal);
-    const recebidos = [];
-
-    const polling = criarPolling({
-      cliente: { obterItens },
-      hostname: 'esp32-cpd',
-      intervaloMs: 1000,
-      forcarMock: true,
-      aoReceber: (dados) => recebidos.push(dados),
-    });
-
-    polling.iniciar({ imediato: true });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(recebidos).toHaveLength(1);
-    expect(recebidos[0]._mock).toBe(true);
-    expect(obterEstadoStatus()).toBe(ESTADO.MOCK);
-
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(recebidos).toHaveLength(2);
-    expect(recebidos[1]._mock).toBe(true);
-
-    polling.alternarMock(false);
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(recebidos).toHaveLength(3);
-    expect(recebidos[2]._mock).toBe(false);
-    expect(recebidos[2].ambiente.temp_c).toBe(22.5);
+  it('dados reais: badge ONLINE com temperatura e porta', async () => {
+    const polling = criarPolling({ cliente: { obterSnapshot: async () => SAUDAVEL }, hostname: 'h' });
+    const dados = await polling.executarAgora();
+    expect(dados._mock).toBe(false);
     expect(obterEstadoStatus()).toBe(ESTADO.ONLINE);
+    expect(badge.textContent).toBe('Zabbix | 24.1°C | porta aberta');
+  });
+
+  it('falha do Zabbix: cena sem dados, badge de erro, nunca mock; recupera sozinho', async () => {
+    const obterSnapshot = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('HTTP 502 em host.get'))
+      .mockRejectedValueOnce(new Error('HTTP 502 em host.get'))
+      .mockResolvedValue(SAUDAVEL);
+    const recebidos = [];
+    const polling = criarPolling({ cliente: { obterSnapshot }, hostname: 'h', aoReceber: (d) => recebidos.push(d) });
+
+    const falha = await polling.executarAgora();
+    expect(falha._mock).toBe(false);
+    expect(falha.ambiente).toMatchObject({ online: false, temperatura: null });
+    expect(polling.usandoMock).toBe(false);
+    expect(obterEstadoStatus()).toBe(ESTADO.ERRO);
+
+    await polling.executarAgora();
+    expect(badge.textContent).toBe('Zabbix indisponível (2× seguidas): HTTP 502 em host.get');
     expect(badge.classList.contains('mock')).toBe(false);
 
-    polling.parar();
-    expect(polling.ativo).toBe(false);
-    await vi.advanceTimersByTimeAsync(3000);
+    const ok = await polling.executarAgora();
+    expect(ok.ambiente.online).toBe(true);
+    expect(polling.falhas).toBe(0);
+    expect(obterEstadoStatus()).toBe(ESTADO.ONLINE);
     expect(recebidos).toHaveLength(3);
+  });
+
+  it('rack sem telemetria: badge diz o motivo das triggers', async () => {
+    const snapshot = {
+      ...SAUDAVEL,
+      problemas: [{ nome: 'Sem heartbeat há 2m', severidade: 3, servico: 'conectividade', chaves: [] }],
+    };
+    const polling = criarPolling({ cliente: { obterSnapshot: async () => snapshot }, hostname: 'h' });
+    const dados = await polling.executarAgora();
+    expect(dados.ambiente.online).toBe(false);
+    expect(obterEstadoStatus()).toBe(ESTADO.SEM_TELEMETRIA);
+    expect(badge.textContent).toBe('Zabbix | rack sem telemetria: Sem heartbeat há 2m');
+  });
+
+  it('forcarMock: usa o simulado sem chamar o Zabbix e avisa no badge', async () => {
+    const obterSnapshot = vi.fn();
+    const polling = criarPolling({
+      cliente: { obterSnapshot },
+      hostname: 'h',
+      forcarMock: true,
+      geradorMock: criarGeradorMock(),
+    });
+    const dados = await polling.executarAgora();
+    expect(obterSnapshot).not.toHaveBeenCalled();
+    expect(dados._mock).toBe(true);
+    expect(obterEstadoStatus()).toBe(ESTADO.MOCK);
+    expect(badge.textContent).toContain('SIMULADO (não é o rack real)');
+  });
+
+  it('forcarMock sem gerador é erro de configuração', () => {
+    expect(() => criarPolling({ cliente: { obterSnapshot: vi.fn() }, hostname: 'h', forcarMock: true })).toThrow(
+      'forcarMock exige geradorMock'
+    );
+  });
+
+  it('iniciar/parar controlam o loop periódico', async () => {
+    vi.useFakeTimers();
+    const obterSnapshot = vi.fn().mockResolvedValue(SAUDAVEL);
+    const polling = criarPolling({ cliente: { obterSnapshot }, hostname: 'h', intervaloMs: 1000 });
+    polling.iniciar();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(obterSnapshot).toHaveBeenCalledTimes(3);
+    polling.parar();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(obterSnapshot).toHaveBeenCalledTimes(3);
+    expect(polling.ativo).toBe(false);
+  });
+});
+
+describe('URL da API a partir da página (Grafana na raiz ou em subcaminho)', () => {
+  it('calcula a raiz pelo caminho da página', async () => {
+    const { urlGrafana } = await import('../../../../grafana/noc/js/integracao/zabbix.js');
+    const api = 'api/datasources/uid/zabbix/resources/zabbix-api';
+    expect(urlGrafana(api, '/public/grafana-custom/noc/noc3d.html')).toBe(`/${api}`);
+    expect(urlGrafana(api, '/grafana/public/grafana-custom/noc/noc3d.html')).toBe(`/grafana/${api}`);
+    expect(urlGrafana('/outro/endpoint', '/grafana/public/x.html')).toBe('/outro/endpoint');
   });
 });

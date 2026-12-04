@@ -23,7 +23,7 @@ MQTT_TOPIC_BASE ?= publico/rack_monitor_ABCD1234
 ZABBIX_URL      ?= http://localhost:8080
 GRAFANA_PORT    ?= $(or $(shell sed -n 's/^GRAFANA_PORT=\([0-9]*\).*/\1/p' .env 2>/dev/null),3000)
 GRAFANA_URL     ?= http://localhost:$(GRAFANA_PORT)
-NOC3D_URL       ?= http://localhost:8088/noc3d.html
+NOC3D_URL       ?= $(GRAFANA_URL)/public/grafana-custom/noc/noc3d.html
 DASHBOARD_URL   ?= http://localhost:8088
 
 BACKUP_DIR      ?= backups

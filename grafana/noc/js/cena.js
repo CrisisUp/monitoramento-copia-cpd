@@ -378,7 +378,8 @@ function corEstadoServidor(srv, online) {
     return COR.atencao;
   }
 
-  if (['offline', 'down', 'indisponivel', 'indisponível'].includes(estado)) {
+  // 'sem-dados': servidor não monitorado (ADR-012) — cinza, nunca verde.
+  if (['offline', 'down', 'indisponivel', 'indisponível', 'sem-dados'].includes(estado)) {
     return COR.neutro;
   }
 
@@ -396,6 +397,8 @@ function mesclarDadosOperacionais(dados = {}) {
   const portaFlag = normalizarFlagBinaria(amb.porta, 0);
   const invasoesNum = normalizarNumero(amb.invasoes);
   const tempNum = normalizarNumero(amb.temperatura);
+  const umidNum = normalizarNumero(amb.umidade);
+  const problemas = dados?.problemas && typeof dados.problemas === 'object' ? dados.problemas : {};
 
   const servidoresRaw = Array.isArray(dados?.servidores) ? dados.servidores : [];
   const servidoresNormalizados = servidoresRaw.slice(0, RACK.maxServidores).map((srv, idx) => ({
@@ -413,7 +416,12 @@ function mesclarDadosOperacionais(dados = {}) {
       porta: portaFlag === 1 ? 1 : 0,
       invasoes: invasoesNum !== null && invasoesNum > 0 ? Math.floor(invasoesNum) : 0,
       temperatura: tempNum,
-      umidade: amb.umidade ?? null,
+      umidade: umidNum,
+    },
+    // Problemas ativos no Zabbix (causa raiz): os limiares são os do Zabbix.
+    problemas: {
+      critico: Boolean(problemas.critico),
+      aviso: Boolean(problemas.aviso),
     },
     servidores: servidoresNormalizados,
   };
@@ -1013,7 +1021,7 @@ export function criarCena(caixa) {
 
   function aplicarEstadoInterno(dados = {}, opcoes = {}) {
     const normalizado = mesclarDadosOperacionais(dados);
-    const { ambiente, servidores: listaServidores } = normalizado;
+    const { ambiente, problemas, servidores: listaServidores } = normalizado;
     const online = ambiente.online;
     const semEnergia = online && ambiente.energia === 0;
     const energiaOk = online && ambiente.energia === 1;
@@ -1060,7 +1068,7 @@ export function criarCena(caixa) {
     materialBatente.color.set(portaAberta || temInvasao ? COR.alerta : PALETA.batenteNormal);
 
     const temperatura = online ? ambiente.temperatura : null;
-    const umidade = ambiente.umidade ?? '--';
+    const umidade = ambiente.umidade === null ? '--' : ambiente.umidade.toFixed(1);
 
     if (temperatura === null) {
       visorSensor.escrever(['--.-', online ? 'DHT?' : 'OFF', PALETA.visorTextoNeutro], true);
@@ -1073,8 +1081,8 @@ export function criarCena(caixa) {
     alvo.online = online;
     alvo.alertaSensor = temAgua || portaAberta || semEnergia || temInvasao;
 
-    const temCritico = semEnergia || temAgua || temInvasao || algumServidorCritico;
-    const temAviso = portaAberta || algumServidorAtencao;
+    const temCritico = semEnergia || temAgua || temInvasao || algumServidorCritico || problemas.critico;
+    const temAviso = portaAberta || algumServidorAtencao || problemas.aviso;
     sincronizarAlertas(temCritico, temAviso);
   }
 
