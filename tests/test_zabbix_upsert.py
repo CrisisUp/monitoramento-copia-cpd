@@ -225,6 +225,47 @@ def test_hosts_obsoletos_sao_removidos(zabbix_mock):
     assert zabbix_mock.call.call_args_list[1].args == ("host.delete", ["10683"])
 
 
+# ---------- HOST DO PRÓPRIO ZABBIX ----------
+def _host_servidor(templates, interfaces):
+    return [{"hostid": "10084", "parentTemplates": templates, "interfaces": interfaces}]
+
+
+def test_host_servidor_perde_template_e_interface_do_agent_inexistente(zabbix_mock):
+    linux = {"templateid": "10001", "name": "Linux by Zabbix agent"}
+    saude = {"templateid": "10047", "name": "Zabbix server health"}
+    zabbix_mock.call.side_effect = [
+        _host_servidor([linux, saude], [{"interfaceid": "1", "type": "1"}]),
+        {"hostids": ["10084"]},
+        [{"interfaceid": "0"}],  # itens internos não usam interface
+        {"interfaceids": ["1"]},
+    ]
+    assert cz.ajustar_host_servidor(zabbix_mock) == ["Linux by Zabbix agent"]
+    chamadas = [c.args for c in zabbix_mock.call.call_args_list]
+    assert chamadas[1] == ("host.update", {"hostid": "10084", "templates_clear": [{"templateid": "10001"}]})
+    assert chamadas[3] == ("hostinterface.delete", ["1"])
+
+
+def test_host_servidor_ja_ajustado_nao_altera_nada(zabbix_mock):
+    saude = {"templateid": "10047", "name": "Zabbix server health"}
+    zabbix_mock.call.side_effect = [_host_servidor([saude], [])]
+    assert cz.ajustar_host_servidor(zabbix_mock) == []
+    assert zabbix_mock.call.call_count == 1
+
+
+def test_host_servidor_mantem_interface_usada_por_item_criado_a_mao(zabbix_mock):
+    zabbix_mock.call.side_effect = [
+        _host_servidor([], [{"interfaceid": "1", "type": "1"}]),
+        [{"interfaceid": "1"}],
+    ]
+    cz.ajustar_host_servidor(zabbix_mock)
+    assert all(c.args[0] != "hostinterface.delete" for c in zabbix_mock.call.call_args_list)
+
+
+def test_host_servidor_ausente_e_ignorado(zabbix_mock):
+    zabbix_mock.call.side_effect = [[]]
+    assert cz.ajustar_host_servidor(zabbix_mock) == []
+
+
 # ---------- ITENS ----------
 def test_item_mestre_e_agent_ativo_com_intervalo_zero_e_descarta_reentrega(zabbix_mock):
     zabbix_mock.call.side_effect = [[], {"itemids": ["50740"]}]

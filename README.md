@@ -95,6 +95,8 @@ Definidas em `TRIGGERS` no `configurar_zabbix.py` (fonte única; os IDs variam p
 | Umidade crítica / em alerta | Alta / Aviso | `min(esp32.umid,1m)>{$UMID.CRITICO}` (80) / `{$UMID.ALERTA}` (65) |
 | Sensor DHT22 sem leitura válida | Aviso | `last(esp32.sensor_dht_ok)=0` |
 
+**Host "Zabbix server":** o `configurar_zabbix.py` mantém só o template *Zabbix server health* (itens internos: filas, caches, carga dos processos). O *Linux by Zabbix agent* é removido porque esperava um agent em `127.0.0.1:10050` dentro do container do servidor, que a imagem oficial não tem, e gerava "agent is not available" o tempo todo. A máquina já é medida pelo node-exporter e pelo cAdvisor no Prometheus. Os 11 itens "não suportados" que sobram medem processos que esta instalação não usa (IPMI, Java, VMware, SNMP trap, connectors) e são esperados.
+
 ### Hierarquia Causal (`Trigger Dependencies`) e Governança (`Services & SLA 99.9%`)
 
 Além do provisionamento de hosts, itens e triggers, o `configurar_zabbix.py` modela a dependência causal entre eventos e a visão executiva de disponibilidade no Zabbix 7.0:

@@ -59,6 +59,13 @@ MQTT_TOPIC_BASE = os.getenv("MQTT_TOPIC_BASE", "publico/rack_monitor_ABCD1234").
 MQTT_SESSION = os.getenv("ZBX_MQTT_SESSION", "cpd")
 EXPORT_FILE = "zabbix/template_esp32_rack_01.yaml"
 OBSOLETE_HOSTS = [h for h in os.getenv("ZBX_HOSTS_OBSOLETOS", "esp32-porta-01,esp32-cpd").split(",") if h]
+# Host que o Zabbix cria para monitorar a si mesmo. O template "Linux by Zabbix
+# agent" espera um agent passivo em 127.0.0.1:10050 dentro do container do
+# servidor, que a imagem oficial não tem: "agent is not available" permanente.
+# A máquina já é medida pelo node-exporter e pelo cAdvisor (Prometheus); fica só
+# a saúde interna do Zabbix ("Zabbix server health", itens internos).
+SERVER_HOST = os.getenv("ZBX_SERVER_HOST_NAME", "Zabbix server")
+SERVER_TEMPLATES_SEM_AGENTE = ("Linux by Zabbix agent",)
 
 # value_type
 VT_FLOAT = 0
@@ -342,6 +349,43 @@ def delete_obsolete_hosts(api: ZabbixAPI, hosts: Sequence[str]) -> List[str]:
     return removed
 
 
+def ajustar_host_servidor(api: ZabbixAPI, host: str = SERVER_HOST,
+                          templates: Sequence[str] = SERVER_TEMPLATES_SEM_AGENTE) -> List[str]:
+    """Tira do host do próprio Zabbix o que depende de um agent que não existe.
+
+    Desvincula e limpa os templates (itens e triggers vão junto) e remove as
+    interfaces de agent que ficaram sem uso. Idempotente; host ausente é ignorado.
+    """
+    found = api.call("host.get", {
+        "filter": {"host": [host]},
+        "output": ["hostid"],
+        "selectParentTemplates": ["templateid", "name"],
+        "selectInterfaces": ["interfaceid", "type"],
+    })
+    if not found:
+        print(f"  [=] Host '{host}' não existe; nada a ajustar")
+        return []
+    hid = found[0]["hostid"]
+    remover = [t for t in found[0]["parentTemplates"] if t["name"] in templates]
+    if remover:
+        api.call("host.update", {
+            "hostid": hid,
+            "templates_clear": [{"templateid": t["templateid"]} for t in remover],
+        })
+        print(f"  [-] '{host}': templates sem agent removidos: {', '.join(t['name'] for t in remover)}")
+
+    interfaces_agent = {i["interfaceid"] for i in found[0]["interfaces"] if str(i["type"]) == "1"}
+    if interfaces_agent:
+        em_uso = {i["interfaceid"] for i in api.call("item.get", {"hostids": hid, "output": ["interfaceid"]})}
+        livres = sorted(interfaces_agent - em_uso)
+        if livres:
+            api.call("hostinterface.delete", livres)
+            print(f"  [-] '{host}': interface de agent sem uso removida")
+    if not remover and not interfaces_agent:
+        print(f"  [=] '{host}' já só com a saúde interna")
+    return [t["name"] for t in remover]
+
+
 def _upsert_item(api: ZabbixAPI, host_id: str, key: str, payload: Dict[str, Any],
                  create_only: Dict[str, Any]) -> str:
     existing = api.call("item.get", {"hostids": host_id, "filter": {"key_": [key]},
@@ -580,9 +624,10 @@ def main() -> None:
         api.login()
         print("  [+] Autenticação OK")
 
-        print(f"\n[2/4] Grupo '{HOST_GROUP}' e hosts obsoletos...")
+        print(f"\n[2/4] Grupo '{HOST_GROUP}', hosts obsoletos e host do próprio Zabbix...")
         group_id = upsert_group(api, HOST_GROUP)
         delete_obsolete_hosts(api, OBSOLETE_HOSTS)
+        ajustar_host_servidor(api)
 
         print(f"\n[3/4] Host {RACK_HOST}: itens, macros e triggers...")
         provision_rack(api, group_id)
