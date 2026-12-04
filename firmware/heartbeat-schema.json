@@ -1,0 +1,34 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/CrisisUp/monitoramento-cpd/firmware/heartbeat-schema.json",
+  "title": "RackMonitor Heartbeat",
+  "description": "Payload do tópico rack_monitor_ABCD1234/heartbeat (retain=false; a cada 30 s; base do alarme de liveness). Origem: RackMonitor-Elo5 lib/notificador_mqtt/notificador_mqtt.cpp (commit 3a75605); ver ADR-009.",
+  "version": "2.0.0",
+  "type": "object",
+  "required": [
+    "ts",
+    "uptime_s",
+    "time_source"
+  ],
+  "properties": {
+    "ts": {
+      "type": "string",
+      "description": "Hora local 'YYYY-MM-DDTHH:MM:SS' (sem fuso) ou millis() em texto quando o relógio não tem hora válida.",
+      "pattern": "^(\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}|\\d+)$"
+    },
+    "uptime_s": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "time_source": {
+      "type": "string",
+      "enum": [
+        "RTC",
+        "NTP",
+        "MILLIS",
+        "UNKNOWN"
+      ]
+    }
+  },
+  "additionalProperties": false
+}

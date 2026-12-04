@@ -1,30 +1,41 @@
 #!/usr/bin/env python3
 """
-configurar_zabbix.py — Infraestrutura como Código (IaC) para o Zabbix 7.0.
+configurar_zabbix.py — único dono da configuração do Zabbix 7.0 (ADR-009, D5).
 
-Cria/atualiza de forma idempotente toda a estrutura de monitoramento do CPD
-para os nós ESP32 (esp32-porta-01 e esp32-rack-01) consumindo MQTT mTLS (:8883)
-via script externo `mqtt_status.sh` e pré-processamento JSONPath.
+Provisiona de forma idempotente o host do rack a partir do contrato do firmware
+real (ADR-009, D1/D2):
+
+- 4 itens mestres ``mqtt.get`` (Zabbix agent 2, checagem ativa) que ASSINAM os
+  tópicos ``<base>/{ambiente,status,heartbeat,status/lwt}`` no broker local via
+  mTLS (sessão ``cpd`` em ``zabbix/agent2/mqtt-cpd.conf``);
+- itens dependentes extraídos por JSONPath, com ``Boolean to decimal`` para os
+  campos boolean e descarte das leituras inválidas do DHT22 (``-999``);
+- triggers de liveness (heartbeat + LWT), segurança e clima, com dependências;
+- remoção do que não pertence ao contrato: itens/triggers antigos do host e os
+  hosts obsoletos (``esp32-porta-01``, ``esp32-cpd``).
 
 Regras observadas na API do Zabbix 7.0:
-- Em `item.update`, NÃO enviar `hostid` nem `master_itemid` (imutáveis).
-- Em `item.update`, NÃO enviar `preprocessing` vazio.
-- `trends` > 0 só é válido para float (`value_type=0`); para `unsigned` (3) e `text` (4), usar `"0"`.
-- Em `trigger.create` / `trigger.update`, usar sintaxe de expressão Zabbix 7.0 (`func(/host/key,param)`).
+- Em ``item.update``, NÃO enviar ``hostid``, ``master_itemid`` nem ``type``: se
+  um desses mudar, o item é apagado e recriado.
+- ``trends`` > 0 só é válido para float (``value_type=0``).
+- Expressões de trigger na sintaxe 7.0 (``func(/host/key,param)``).
 
 Uso:
-    source .venv/bin/activate
     python configurar_zabbix.py
 """
 
+from __future__ import annotations
+
 import os
 import sys
-from typing import Any, Dict, List, Optional, Tuple
+from dataclasses import dataclass, field
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import requests
 from dotenv import load_dotenv
 
 load_dotenv()
+
 
 def _normalize_zabbix_url(raw_url: str) -> str:
     """Normaliza ZABBIX_URL para a raiz (sem barra final nem /api_jsonrpc.php)."""
@@ -40,74 +51,162 @@ ZABBIX_PASSWORD = os.getenv("ZABBIX_PASSWORD", "zabbix")
 API_URL = f"{ZABBIX_URL}/api_jsonrpc.php"
 
 HOST_GROUP = os.getenv("ESP32_HOST_GROUP", "CPD")
-MQTT_BROKER = os.getenv("MQTT_BROKER_HOST", "cpd-mosquitto")
-MQTT_PORT = os.getenv("MQTT_BROKER_PORT", "8883")
+RACK_HOST = os.getenv("ESP32_RACK_HOST", "esp32-rack-01")
+RACK_VISIBLE = os.getenv("ESP32_RACK_VISIBLE", "Rack 01 CPD")
+# Tópicos do firmware como chegam ao broker local pela ponte (ADR-009, D4).
+MQTT_TOPIC_BASE = os.getenv("MQTT_TOPIC_BASE", "publico/rack_monitor_ABCD1234").rstrip("/")
+# Sessão definida em zabbix/agent2/mqtt-cpd.conf (URL + certificados mTLS).
+MQTT_SESSION = os.getenv("ZBX_MQTT_SESSION", "cpd")
+EXPORT_FILE = "zabbix/template_esp32_rack_01.yaml"
+OBSOLETE_HOSTS = [h for h in os.getenv("ZBX_HOSTS_OBSOLETOS", "esp32-porta-01,esp32-cpd").split(",") if h]
 
-MASTER_SCRIPT = "mqtt_status.sh"
-
-# Constantes de value_type do Zabbix
+# value_type
 VT_FLOAT = 0
-VT_UNSIGNED = 3
 VT_TEXT = 4
+VT_UNSIGNED = 3
 
-# Constantes de severidade de trigger do Zabbix
+# item.type
+ITEM_AGENT_ACTIVE = 7
+ITEM_DEPENDENT = 18
+
+# Severidades
 SEV_INFO = 1
 SEV_WARNING = 2
 SEV_AVERAGE = 3
 SEV_HIGH = 4
 SEV_DISASTER = 5
 
-# error_handler no pré-processamento:
-# 0 = Error message (padrão), 1 = Discard value, 2 = Set value to
+# Pré-processamento (tipos e error_handler)
+PP_BOOL_TO_DEC = 6
+PP_JSONPATH = 12
+PP_IN_RANGE = 13
+PP_DISCARD_UNCHANGED = 19
+ERR_DEFAULT = 0
 ERR_DISCARD = 1
 
-# Definição dos nós da arquitetura distribuída (Elo5System2)
-# Tupla de item: (nome, key, value_type, units, jsonpath, discard_if_missing)
-NODES: List[Dict[str, Any]] = [
-    {
-        "host": os.getenv("ESP32_PORTA_HOST", "esp32-porta-01"),
-        "visible": os.getenv("ESP32_PORTA_VISIBLE", "Porta Sala CPD (Nó 1)"),
-        "topic": os.getenv("MQTT_TOPIC_PORTA", "elo5/esp32-porta-01/status"),
-        "export_file": "zabbix/template_esp32_porta_01.yaml",
-        "items": [
-            ("Porta Sala",      "esp32.porta",      VT_TEXT,     "", "$.porta",      False),
-            ("Presença PIR",    "esp32.presenca",   VT_UNSIGNED, "", "$.presenca",   True),
-            ("Modo Operação",   "esp32.modo",       VT_TEXT,     "", "$.modo",       False),
-            ("Botão Pânico",    "esp32.panico",     VT_UNSIGNED, "", "$.panico",     True),
-            ("Último NFC Sala", "esp32.ultimo_nfc", VT_TEXT,     "", "$.ultimo_nfc", True),
-            ("Estado Geral",    "esp32.estado",     VT_TEXT,     "", "$.estado",     False),
-        ],
-        "macros": [
-            ("{$PORTA.TEMPO}",     "1m"),
-            ("{$ESP32.SEM_DADOS}", "2m"),
-        ],
-    },
-    {
-        "host": os.getenv("ESP32_RACK_HOST", "esp32-rack-01"),
-        "visible": os.getenv("ESP32_RACK_VISIBLE", "Rack 01 CPD (Nó 2)"),
-        "topic": os.getenv("MQTT_TOPIC_RACK", "elo5/esp32-rack-01/status"),
-        "export_file": "zabbix/template_esp32_rack_01.yaml",
-        "items": [
-            ("Temperatura",     "esp32.temp",       VT_FLOAT,    "°C", "$.temp_c",     False),
-            ("Umidade",         "esp32.umid",       VT_FLOAT,    "%",  "$.umid_pct",   False),
-            ("Porta Rack",      "esp32.porta",      VT_TEXT,     "",   "$.porta",      False),
-            ("Modo Operação",   "esp32.modo",       VT_TEXT,     "",   "$.modo",       False),
-            ("Estado Geral",    "esp32.estado",     VT_TEXT,     "",   "$.estado",     False),
-            ("Distância Rack",  "esp32.distancia",  VT_FLOAT,    "cm", "$.dist_cm",    True),
-            ("Invasões",        "esp32.invasoes",   VT_UNSIGNED, "",   "$.invasoes",   True),
-            ("Ambiente",        "esp32.ambiente",   VT_TEXT,     "",   "$.ambiente",   True),
-            ("Luminosidade",    "esp32.luz",        VT_TEXT,     "",   "$.luz",        True),
-        ],
-        "macros": [
-            ("{$TEMP.ALERTA}",     "28"),
-            ("{$TEMP.CRITICO}",    "32"),
-            ("{$UMID.ALERTA}",     "65"),
-            ("{$UMID.CRITICO}",    "80"),
-            ("{$PORTA.TEMPO}",     "1m"),
-            ("{$ESP32.SEM_DADOS}", "2m"),
-        ],
-    },
+MACROS: List[Tuple[str, str]] = [
+    ("{$TEMP.ALERTA}", "28"),
+    ("{$TEMP.CRITICO}", "32"),
+    ("{$UMID.ALERTA}", "65"),
+    ("{$UMID.CRITICO}", "80"),
+    ("{$PORTA.TEMPO}", "1m"),
+    # Heartbeat a cada 30 s: 2 min = 4 batidas perdidas.
+    ("{$ESP32.SEM_DADOS}", "2m"),
 ]
+
+
+# ============================================================
+# CONTRATO (ADR-009, D2)
+# ============================================================
+@dataclass(frozen=True)
+class Item:
+    nome: str
+    chave: str
+    topico: str  # sufixo do tópico do firmware: ambiente, status, heartbeat, status/lwt
+    jsonpath: str
+    value_type: int
+    unidades: str = ""
+    boolean: bool = False
+    faixa: Optional[Tuple[float, float]] = None  # fora da faixa → descarta (ex.: -999 do DHT22)
+    descartar_repetidos: bool = False
+    opcional: bool = False  # campo ausente/nulo → descarta em vez de ficar "não suportado"
+
+    def preprocessing(self) -> List[Dict[str, Any]]:
+        handler = ERR_DISCARD if self.opcional else ERR_DEFAULT
+        passos = [_pp(PP_JSONPATH, self.jsonpath, handler)]
+        if self.boolean:
+            passos.append(_pp(PP_BOOL_TO_DEC))
+        if self.faixa is not None:
+            minimo, maximo = self.faixa
+            passos.append(_pp(PP_IN_RANGE, f"{minimo:g}\n{maximo:g}", ERR_DISCARD))
+        if self.descartar_repetidos:
+            passos.append(_pp(PP_DISCARD_UNCHANGED))
+        return passos
+
+
+def _pp(tipo: int, params: str = "", handler: int = ERR_DEFAULT) -> Dict[str, Any]:
+    return {"type": tipo, "params": params, "error_handler": handler, "error_handler_params": ""}
+
+
+TOPICOS: Tuple[str, ...] = ("ambiente", "status", "heartbeat", "status/lwt")
+
+ITENS: Tuple[Item, ...] = (
+    # /ambiente — a cada 30 s (fonte do clima)
+    Item("Temperatura", "esp32.temp", "ambiente", "$.temp_c", VT_FLOAT, "°C", faixa=(-40, 80)),
+    Item("Umidade", "esp32.umid", "ambiente", "$.umid_pct", VT_FLOAT, "%", faixa=(0, 100)),
+    Item("Estado do ambiente", "esp32.ambiente", "ambiente", "$.estado", VT_TEXT),
+    Item("Sensor DHT22 OK", "esp32.sensor_dht_ok", "ambiente", "$.sensor_dht_ok", VT_UNSIGNED, boolean=True),
+    # /status — por evento
+    Item("Porta do rack aberta", "esp32.porta", "status", "$.porta", VT_UNSIGNED, boolean=True,
+         descartar_repetidos=True),
+    Item("Estado geral", "esp32.estado", "status", "$.estado", VT_TEXT),
+    Item("Modo de operação", "esp32.modo", "status", "$.modo", VT_TEXT),
+    Item("Invasões (acumulado)", "esp32.invasoes", "status", "$.invasoes", VT_UNSIGNED),
+    Item("Presença ativa", "esp32.ativo", "status", "$.ativo", VT_UNSIGNED, boolean=True),
+    Item("Luz da sala acesa", "esp32.luz", "status", "$.luz", VT_UNSIGNED, boolean=True),
+    Item("Distância no rack", "esp32.distancia", "status", "$.dist_cm", VT_FLOAT, "cm",
+         faixa=(0, 1000), opcional=True),
+    # /heartbeat — liveness (não retido)
+    Item("Uptime", "esp32.heartbeat", "heartbeat", "$.uptime_s", VT_UNSIGNED, "s"),
+    # /status/lwt — online/offline
+    Item("Conexão MQTT (LWT)", "esp32.lwt", "status/lwt", "$.status", VT_TEXT),
+)
+
+
+@dataclass(frozen=True)
+class Trigger:
+    slug: str
+    descricao: str  # sem o prefixo do host
+    expressao: str  # use {H} para /<host>
+    prioridade: int
+    servico: str
+    depende_de: Tuple[str, ...] = field(default_factory=tuple)
+
+
+TRIGGERS: Tuple[Trigger, ...] = (
+    # Liveness: as demais dependem destas para não alarmar em cascata.
+    Trigger("lwt_offline", "Dispositivo desconectado do broker (LWT offline)",
+            'find({H}/esp32.lwt,,"like","offline")=1', SEV_AVERAGE, "conectividade"),
+    Trigger("sem_heartbeat", "Sem heartbeat há {$ESP32.SEM_DADOS}",
+            "nodata({H}/esp32.heartbeat,{$ESP32.SEM_DADOS})=1", SEV_AVERAGE, "conectividade",
+            ("lwt_offline",)),
+    # Segurança física
+    Trigger("invasao", "Invasão ou emergência no rack",
+            'find({H}/esp32.estado,,"regexp","^(INVASAO SALA|EMERGENCIA RACK)$")=1',
+            SEV_HIGH, "seguranca-fisica", ("lwt_offline", "sem_heartbeat")),
+    # esp32.porta descarta repetidos, então nodata() mede há quanto tempo ela não muda.
+    Trigger("porta", "Porta do rack aberta há mais de {$PORTA.TEMPO}",
+            "last({H}/esp32.porta)=1 and nodata({H}/esp32.porta,{$PORTA.TEMPO})=1",
+            SEV_AVERAGE, "seguranca-fisica", ("lwt_offline", "sem_heartbeat")),
+    # Clima (itens do tópico /ambiente, frescos a cada 30 s)
+    Trigger("temp_crit", "Temperatura crítica acima de {$TEMP.CRITICO}°C",
+            "min({H}/esp32.temp,1m)>{$TEMP.CRITICO}", SEV_HIGH, "climatizacao",
+            ("lwt_offline", "sem_heartbeat")),
+    Trigger("temp_alerta", "Temperatura em alerta acima de {$TEMP.ALERTA}°C",
+            "min({H}/esp32.temp,1m)>{$TEMP.ALERTA}", SEV_WARNING, "climatizacao",
+            ("lwt_offline", "sem_heartbeat", "temp_crit")),
+    Trigger("umid_crit", "Umidade crítica acima de {$UMID.CRITICO}%",
+            "min({H}/esp32.umid,1m)>{$UMID.CRITICO}", SEV_HIGH, "climatizacao",
+            ("lwt_offline", "sem_heartbeat")),
+    Trigger("umid_alerta", "Umidade em alerta acima de {$UMID.ALERTA}%",
+            "min({H}/esp32.umid,1m)>{$UMID.ALERTA}", SEV_WARNING, "climatizacao",
+            ("lwt_offline", "sem_heartbeat", "umid_crit")),
+    Trigger("sensor_dht", "Sensor DHT22 sem leitura válida",
+            "last({H}/esp32.sensor_dht_ok)=0", SEV_WARNING, "climatizacao",
+            ("lwt_offline", "sem_heartbeat")),
+)
+
+
+def master_key(topico: str, base: str = MQTT_TOPIC_BASE, sessao: str = MQTT_SESSION) -> str:
+    return f'mqtt.get[{sessao},"{base}/{topico}"]'
+
+
+def trigger_description(host: str, trig: Trigger) -> str:
+    return f"[{host}] {trig.descricao}"
+
+
+def trigger_expression(host: str, trig: Trigger) -> str:
+    return trig.expressao.replace("{H}", f"/{host}")
 
 
 # ============================================================
@@ -122,7 +221,7 @@ class ZabbixAPI:
         self.auth: Optional[str] = None
         self.req_id = 0
 
-    def call(self, method: str, params: Optional[Dict[str, Any]] = None) -> Any:
+    def call(self, method: str, params: Optional[Any] = None) -> Any:
         self.req_id += 1
         payload: Dict[str, Any] = {
             "jsonrpc": "2.0",
@@ -130,10 +229,8 @@ class ZabbixAPI:
             "params": params if params is not None else {},
             "id": self.req_id,
         }
-        if self.auth:
-            payload["auth"] = self.auth
-
-        resp = requests.post(self.url, json=payload, timeout=self.timeout)
+        headers = {"Authorization": f"Bearer {self.auth}"} if self.auth else {}
+        resp = requests.post(self.url, json=payload, headers=headers, timeout=self.timeout)
         resp.raise_for_status()
         data = resp.json()
 
@@ -146,10 +243,7 @@ class ZabbixAPI:
         return data.get("result")
 
     def login(self) -> str:
-        self.auth = self.call("user.login", {
-            "username": self.user,
-            "password": self.password,
-        })
+        self.auth = self.call("user.login", {"username": self.user, "password": self.password})
         return self.auth
 
     def logout(self) -> None:
@@ -162,7 +256,7 @@ class ZabbixAPI:
 
 
 # ============================================================
-# HELPERS DE UPSERT IDEMPOTENTE
+# UPSERT IDEMPOTENTE
 # ============================================================
 def upsert_group(api: ZabbixAPI, name: str) -> str:
     existing = api.call("hostgroup.get", {"filter": {"name": [name]}, "output": ["groupid", "name"]})
@@ -170,9 +264,7 @@ def upsert_group(api: ZabbixAPI, name: str) -> str:
         gid = existing[0]["groupid"]
         print(f"  [=] Grupo '{name}' já existe (ID {gid})")
         return gid
-
-    created = api.call("hostgroup.create", {"name": name})
-    gid = created["groupids"][0]
+    gid = api.call("hostgroup.create", {"name": name})["groupids"][0]
     print(f"  [+] Grupo '{name}' criado (ID {gid})")
     return gid
 
@@ -181,274 +273,158 @@ def upsert_host(api: ZabbixAPI, host: str, visible: str, group_id: str) -> str:
     existing = api.call("host.get", {"filter": {"host": [host]}, "output": ["hostid", "host", "name"]})
     if existing:
         hid = existing[0]["hostid"]
-        api.call("host.update", {
-            "hostid": hid,
-            "name": visible,
-            "groups": [{"groupid": group_id}],
-        })
+        api.call("host.update", {"hostid": hid, "name": visible, "groups": [{"groupid": group_id}]})
         print(f"  [=] Host '{host}' atualizado (ID {hid})")
         return hid
-
-    created = api.call("host.create", {
+    hid = api.call("host.create", {
         "host": host,
         "name": visible,
         "groups": [{"groupid": group_id}],
-        "interfaces": [],
+        "interfaces": [],  # itens ativos do agent 2 não precisam de interface
         "inventory_mode": -1,
-    })
-    hid = created["hostids"][0]
+    })["hostids"][0]
     print(f"  [+] Host '{host}' criado (ID {hid})")
     return hid
 
 
-def upsert_master_item(api: ZabbixAPI, host_id: str, topic: str = "elo5/esp32-rack-01/status") -> str:
-    """
-    Item mestre do tipo External check (type=10, value_type=VT_TEXT).
-    Em Zabbix 7.0, `trends` deve ser "0" para tipos não-numéricos float.
-    """
-    master_key = f'{MASTER_SCRIPT}["{topic}"]'
-    existing = api.call("item.get", {
-        "hostids": host_id,
-        "filter": {"key_": [master_key]},
-        "output": ["itemid", "key_"],
-    })
+def delete_obsolete_hosts(api: ZabbixAPI, hosts: Sequence[str]) -> List[str]:
+    if not hosts:
+        return []
+    found = api.call("host.get", {"filter": {"host": list(hosts)}, "output": ["hostid", "host"]})
+    if not found:
+        return []
+    api.call("host.delete", [h["hostid"] for h in found])
+    removed = [h["host"] for h in found]
+    print(f"  [-] Hosts obsoletos removidos: {', '.join(removed)}")
+    return removed
 
+
+def _upsert_item(api: ZabbixAPI, host_id: str, key: str, payload: Dict[str, Any],
+                 create_only: Dict[str, Any]) -> str:
+    existing = api.call("item.get", {"hostids": host_id, "filter": {"key_": [key]},
+                                     "output": ["itemid", "key_", "type", "master_itemid"]})
+    if existing and _immutable_differs(existing[0], create_only):
+        # type e master_itemid não mudam por item.update: recria o item.
+        api.call("item.delete", [existing[0]["itemid"]])
+        print(f"  [~] Item {key} recriado (tipo ou item mestre mudou)")
+        existing = []
     if existing:
         itemid = existing[0]["itemid"]
-        api.call("item.update", {
-            "itemid": itemid,
-            "name": f"MQTT Status ({topic})",
-            "delay": "30s",
-            "history": "31d",
-            "trends": "0",
-        })
-        print(f"  [=] Item mestre '{master_key}' atualizado (ID {itemid})")
+        api.call("item.update", {"itemid": itemid, **payload})
+        print(f"  [=] Item '{payload['name']}' ({key}) atualizado")
         return itemid
+    itemid = api.call("item.create", {"hostid": host_id, "key_": key, **create_only, **payload})["itemids"][0]
+    print(f"  [+] Item '{payload['name']}' ({key}) criado")
+    return itemid
 
-    created = api.call("item.create", {
-        "hostid": host_id,
-        "name": f"MQTT Status ({topic})",
-        "key_": master_key,
-        "params": "",
-        "type": 10,
-        "value_type": VT_TEXT,
-        "delay": "30s",
-        "history": "31d",
+
+def _immutable_differs(current: Dict[str, Any], wanted: Dict[str, Any]) -> bool:
+    for campo in ("type", "master_itemid"):
+        if campo in wanted and campo in current and str(current[campo]) != str(wanted[campo]):
+            return True
+    return False
+
+
+def upsert_master_item(api: ZabbixAPI, host_id: str, topico: str) -> str:
+    """Item mestre mqtt.get (agent ativo): registra cada mensagem do tópico."""
+    payload = {
+        "name": f"MQTT {topico} (bruto)",
+        "delay": "0",  # mqtt.get é assinatura: a API 7.0 exige intervalo 0
+        "history": "7d",
         "trends": "0",
-    })
-    itemid = created["itemids"][0]
-    print(f"  [+] Item mestre '{master_key}' criado (ID {itemid})")
-    return itemid
-
-
-def upsert_dependent_item(
-    api: ZabbixAPI,
-    host_id: str,
-    master_id: str,
-    name: str,
-    key: str,
-    value_type: int,
-    units: str,
-    jsonpath: str,
-    discard_if_missing: bool = False,
-) -> str:
-    """
-    Item dependente (type=18) com extração JSONPath (preprocessing type=12).
-    """
-    existing = api.call("item.get", {
-        "hostids": host_id,
-        "filter": {"key_": [key]},
-        "output": ["itemid", "key_"],
-    })
-
-    trends = "365d" if value_type == VT_FLOAT else "0"
-    error_handler = ERR_DISCARD if discard_if_missing else 0
-
-    payload: Dict[str, Any] = {
-        "name": name,
-        "key_": key,
-        "type": 18,
-        "value_type": value_type,
-        "delay": "0",
-        "history": "31d",
-        "trends": trends,
-        "preprocessing": [
-            {
-                "type": 12,
-                "params": jsonpath,
-                "error_handler": error_handler,
-                "error_handler_params": "",
-            }
-        ],
+        "tags": [{"tag": "fonte", "value": "mqtt"}],
     }
+    return _upsert_item(api, host_id, master_key(topico), payload,
+                        {"type": ITEM_AGENT_ACTIVE, "value_type": VT_TEXT})
 
-    if units:
-        payload["units"] = units
 
-    if existing:
-        itemid = existing[0]["itemid"]
-        payload["itemid"] = itemid
-        api.call("item.update", payload)
-        print(f"  [=] Item '{name}' ({key}) atualizado")
-        return itemid
+def upsert_dependent_item(api: ZabbixAPI, host_id: str, master_id: str, item: Item) -> str:
+    payload: Dict[str, Any] = {
+        "name": item.nome,
+        "value_type": item.value_type,
+        "units": item.unidades,
+        "history": "31d",
+        "trends": "365d" if item.value_type in (VT_FLOAT, VT_UNSIGNED) and not item.boolean else "0",
+        "preprocessing": item.preprocessing(),
+        "tags": [{"tag": "topico", "value": item.topico}],
+    }
+    return _upsert_item(api, host_id, item.chave, payload,
+                        {"type": ITEM_DEPENDENT, "master_itemid": master_id, "delay": "0"})
 
-    payload["hostid"] = host_id
-    payload["master_itemid"] = master_id
-    created = api.call("item.create", payload)
-    itemid = created["itemids"][0]
-    print(f"  [+] Item '{name}' ({key}) criado")
-    return itemid
+
+def prune_items(api: ZabbixAPI, host_id: str, keep_keys: Iterable[str]) -> List[str]:
+    """Remove itens do host fora do contrato (ex.: o external check antigo)."""
+    keep = set(keep_keys)
+    current = api.call("item.get", {"hostids": host_id, "output": ["itemid", "key_"]})
+    stale = [it for it in current if it["key_"] not in keep]
+    if stale:
+        api.call("item.delete", [it["itemid"] for it in stale])
+        print(f"  [-] {len(stale)} item(ns) fora do contrato removido(s): "
+              f"{', '.join(it['key_'] for it in stale)}")
+    return [it["key_"] for it in stale]
 
 
 def upsert_macros(api: ZabbixAPI, host_id: str, macros: List[Tuple[str, str]]) -> None:
     existing = api.call("usermacro.get", {"hostids": host_id, "output": "extend"})
     by_name = {m["macro"]: m for m in existing}
-
     to_create = []
-    updated_count = 0
-
-    for macro_name, macro_value in macros:
-        if macro_name not in by_name:
-            to_create.append({
-                "hostid": host_id,
-                "macro": macro_name,
-                "value": macro_value,
-                "type": 0,
-            })
-        elif str(by_name[macro_name].get("value")) != str(macro_value):
-            api.call("usermacro.update", {
-                "hostmacroid": by_name[macro_name]["hostmacroid"],
-                "value": macro_value,
-            })
-            updated_count += 1
-
+    updated = 0
+    for name, value in macros:
+        if name not in by_name:
+            to_create.append({"hostid": host_id, "macro": name, "value": value, "type": 0})
+        elif str(by_name[name].get("value")) != str(value):
+            api.call("usermacro.update", {"hostmacroid": by_name[name]["hostmacroid"], "value": value})
+            updated += 1
     if to_create:
         api.call("usermacro.create", to_create)
         print(f"  [+] {len(to_create)} macro(s) criada(s)")
-    if updated_count:
-        print(f"  [=] {updated_count} macro(s) atualizada(s)")
-    if not to_create and not updated_count:
+    if updated:
+        print(f"  [=] {updated} macro(s) atualizada(s)")
+    if not to_create and not updated:
         print("  [=] Macros já atualizadas")
 
 
-def upsert_triggers(api: ZabbixAPI, host_id: str, host_name: str, topic: str) -> None:
-    """
-    Cria ou atualiza triggers idempotentes para os itens existentes no host.
-    """
-    host_items = api.call("item.get", {
-        "hostids": host_id,
-        "output": ["itemid", "key_"],
-    })
-    available_keys = {it["key_"] for it in host_items}
-    master_key = f'{MASTER_SCRIPT}["{topic}"]'
+def upsert_triggers(api: ZabbixAPI, host_id: str, host_name: str,
+                    triggers: Sequence[Trigger] = TRIGGERS) -> Dict[str, str]:
+    """Cria/atualiza as triggers do contrato (na ordem: dependências primeiro)
+    e remove as que não pertencem mais a ele. Devolve slug → triggerid."""
+    existing = api.call("trigger.get", {"hostids": host_id, "output": ["triggerid", "description"],
+                                        "inherited": False})
+    by_desc = {t["description"]: t["triggerid"] for t in existing}
+    ids: Dict[str, str] = {}
 
-    # Ordem hierárquica: a trigger raiz de conectividade (offline) é criada primeiro
-    # para que todas as triggers filhas dependam dela, suprimindo alertas em cascata.
-    candidates = [
-        {
-            "slug": "offline",
-            "description": f"[{host_name}] Sem telemetria MQTT há {{$ESP32.SEM_DADOS}}",
-            "expression": f"nodata(/{host_name}/{master_key},{{$ESP32.SEM_DADOS}})=1",
-            "priority": SEV_AVERAGE,
-            "required_keys": {master_key},
-            "tags": [{"tag": "servico", "value": "conectividade"}],
-            "depends_on": [],
-        },
-        {
-            "slug": "panico",
-            "description": f"[{host_name}] Botão de pânico acionado",
-            "expression": f"last(/{host_name}/esp32.panico)>0",
-            "priority": SEV_HIGH,
-            "required_keys": {"esp32.panico"},
-            "tags": [{"tag": "servico", "value": "seguranca-fisica"}],
-            "depends_on": ["offline"],
-        },
-        {
-            "slug": "invasao",
-            "description": f"[{host_name}] Invasão / violação detectada",
-            "expression": f"last(/{host_name}/esp32.invasoes)>0",
-            "priority": SEV_HIGH,
-            "required_keys": {"esp32.invasoes"},
-            "tags": [{"tag": "servico", "value": "seguranca-fisica"}],
-            "depends_on": ["offline"],
-        },
-        {
-            "slug": "porta",
-            "description": f"[{host_name}] Porta aberta por mais de {{$PORTA.TEMPO}}",
-            "expression": f'last(/{host_name}/esp32.porta)="ABERTA" and count(/{host_name}/esp32.porta,{{$PORTA.TEMPO}},"ne","ABERTA")=0',
-            "priority": SEV_AVERAGE,
-            "required_keys": {"esp32.porta"},
-            "tags": [{"tag": "servico", "value": "seguranca-fisica"}],
-            "depends_on": ["offline"],
-        },
-        {
-            "slug": "temp_crit",
-            "description": f"[{host_name}] Temperatura crítica acima de {{$TEMP.CRITICO}}°C",
-            "expression": f"min(/{host_name}/esp32.temp,1m)>{{$TEMP.CRITICO}}",
-            "priority": SEV_HIGH,
-            "required_keys": {"esp32.temp"},
-            "tags": [{"tag": "servico", "value": "climatizacao"}],
-            "depends_on": ["offline"],
-        },
-        {
-            "slug": "temp_warn",
-            "description": f"[{host_name}] Temperatura em alerta acima de {{$TEMP.ALERTA}}°C",
-            "expression": f"min(/{host_name}/esp32.temp,1m)>{{$TEMP.ALERTA}}",
-            "priority": SEV_WARNING,
-            "required_keys": {"esp32.temp"},
-            "tags": [{"tag": "servico", "value": "climatizacao"}],
-            "depends_on": ["offline", "temp_crit"],
-        },
-    ]
-
-    created_ids: Dict[str, str] = {}
-
-    for trig in candidates:
-        if not trig["required_keys"].issubset(available_keys):
-            continue
-
-        existing = api.call("trigger.get", {
-            "hostids": host_id,
-            "filter": {"description": trig["description"]},
-            "output": ["triggerid", "description"],
-        })
-
-        deps = [{"triggerid": created_ids[slug]} for slug in trig["depends_on"] if slug in created_ids]
-
+    for trig in triggers:
+        missing = [d for d in trig.depende_de if d not in ids]
+        if missing:
+            raise ValueError(f"Trigger '{trig.slug}' depende de {missing}, definidas depois dela")
+        desc = trigger_description(host_name, trig)
         payload: Dict[str, Any] = {
-            "description": trig["description"],
-            "expression": trig["expression"],
-            "priority": trig["priority"],
-            "tags": trig["tags"],
-            "dependencies": deps,
+            "description": desc,
+            "expression": trigger_expression(host_name, trig),
+            "priority": trig.prioridade,
+            "tags": [{"tag": "servico", "value": trig.servico}],
+            "dependencies": [{"triggerid": ids[d]} for d in trig.depende_de],
         }
-
-        if existing:
-            tid = existing[0]["triggerid"]
-            payload["triggerid"] = tid
-            api.call("trigger.update", payload)
-            print(f"  [=] Trigger '{trig['description']}' atualizada (ID {tid})")
+        if desc in by_desc:
+            tid = by_desc.pop(desc)
+            api.call("trigger.update", {"triggerid": tid, **payload})
+            print(f"  [=] Trigger '{desc}' atualizada (ID {tid})")
         else:
-            created = api.call("trigger.create", payload)
-            tid = created["triggerids"][0]
-            print(f"  [+] Trigger '{trig['description']}' criada (ID {tid})")
+            tid = api.call("trigger.create", payload)["triggerids"][0]
+            print(f"  [+] Trigger '{desc}' criada (ID {tid})")
+        ids[trig.slug] = tid
 
-        created_ids[trig["slug"]] = tid
+    if by_desc:
+        api.call("trigger.delete", list(by_desc.values()))
+        print(f"  [-] {len(by_desc)} trigger(s) fora do contrato removida(s): {', '.join(by_desc)}")
+    return ids
 
 
-def _upsert_service(
-    api: ZabbixAPI,
-    name: str,
-    parents: Optional[List[Dict[str, str]]] = None,
-    tags: Optional[List[Dict[str, str]]] = None,
-    problem_tags: Optional[List[Dict[str, Any]]] = None,
-    sortorder: int = 0,
-) -> str:
+def _upsert_service(api: ZabbixAPI, name: str, parents: Optional[List[Dict[str, str]]] = None,
+                    tags: Optional[List[Dict[str, str]]] = None,
+                    problem_tags: Optional[List[Dict[str, Any]]] = None, sortorder: int = 0) -> str:
     """Cria ou atualiza um nó na árvore de Services do Zabbix 7.0."""
-    existing = api.call("service.get", {
-        "filter": {"name": name},
-        "output": ["serviceid", "name"],
-    })
+    existing = api.call("service.get", {"filter": {"name": name}, "output": ["serviceid", "name"]})
     payload: Dict[str, Any] = {
         "name": name,
         "algorithm": 1,
@@ -459,49 +435,30 @@ def _upsert_service(
     }
     if existing:
         sid = existing[0]["serviceid"]
-        payload["serviceid"] = sid
-        api.call("service.update", payload)
+        api.call("service.update", {"serviceid": sid, **payload})
         print(f"  [=] Service '{name}' atualizado (ID {sid})")
         return sid
-
-    created = api.call("service.create", payload)
-    sid = created["serviceids"][0]
+    sid = api.call("service.create", payload)["serviceids"][0]
     print(f"  [+] Service '{name}' criado (ID {sid})")
     return sid
 
 
 def upsert_services_and_sla(api: ZabbixAPI) -> None:
-    """
-    Cria/atualiza de forma idempotente a árvore hierárquica de Services do CPD
-    e o SLA mensal (99.9%) vinculado ao serviço raiz.
-    """
-    print("\n--- Árvore de Services e SLA (Zabbix 7.0) ---")
-    root_id = _upsert_service(
-        api,
-        name="CPD - Infraestrutura Crítica",
-        tags=[{"tag": "cpd", "value": "core"}],
-        sortorder=1,
-    )
-
-    children = [
+    """Árvore de Services do CPD e SLA mensal (99.9%) ligado ao serviço raiz."""
+    print("\n--- Árvore de Services e SLA ---")
+    root_id = _upsert_service(api, name="CPD - Infraestrutura Crítica",
+                              tags=[{"tag": "cpd", "value": "core"}], sortorder=1)
+    for cname, tag_val, order in [
         ("Climatização e Ambiente", "climatizacao", 1),
         ("Segurança Física e Acesso", "seguranca-fisica", 2),
         ("Conectividade e Telemetria MQTT", "conectividade", 3),
-    ]
-    for cname, tag_val, order in children:
-        _upsert_service(
-            api,
-            name=cname,
-            parents=[{"serviceid": root_id}],
-            problem_tags=[{"tag": "servico", "operator": 0, "value": tag_val}],
-            sortorder=order,
-        )
+    ]:
+        _upsert_service(api, name=cname, parents=[{"serviceid": root_id}],
+                        problem_tags=[{"tag": "servico", "operator": 0, "value": tag_val}],
+                        sortorder=order)
 
     sla_name = "CPD - Disponibilidade Mensal 99.9%"
-    existing_sla = api.call("sla.get", {
-        "filter": {"name": sla_name},
-        "output": ["slaid", "name"],
-    })
+    existing = api.call("sla.get", {"filter": {"name": sla_name}, "output": ["slaid", "name"]})
     sla_payload: Dict[str, Any] = {
         "name": sla_name,
         "slo": 99.9,
@@ -511,30 +468,38 @@ def upsert_services_and_sla(api: ZabbixAPI) -> None:
         "status": 1,
         "service_tags": [{"tag": "cpd", "operator": 0, "value": "core"}],
     }
-    if existing_sla:
-        slaid = existing_sla[0]["slaid"]
-        sla_payload["slaid"] = slaid
-        api.call("sla.update", sla_payload)
+    if existing:
+        slaid = existing[0]["slaid"]
+        api.call("sla.update", {"slaid": slaid, **sla_payload})
         print(f"  [=] SLA '{sla_name}' atualizado (ID {slaid})")
     else:
-        created_sla = api.call("sla.create", sla_payload)
-        slaid = created_sla["slaids"][0]
+        slaid = api.call("sla.create", sla_payload)["slaids"][0]
         print(f"  [+] SLA '{sla_name}' criado (ID {slaid})")
 
 
-def export_template(api: ZabbixAPI, host_id: str, path: str) -> None:
+def export_host(api: ZabbixAPI, host_id: str, path: str) -> None:
+    """Exporta o host para YAML (só referência: a fonte da verdade é este script)."""
     try:
-        target_dir = os.path.dirname(path) or "zabbix"
-        os.makedirs(target_dir, exist_ok=True)
-        yaml_content = api.call("configuration.export", {
-            "format": "yaml",
-            "options": {"hosts": [host_id]},
-        })
-        with open(path, "w", encoding="utf-8") as f:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        yaml_content = api.call("configuration.export", {"format": "yaml", "options": {"hosts": [host_id]}})
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write(yaml_content)
-        print(f"  [+] Template exportado para {path}")
+        print(f"  [+] Exportado para {path}")
     except Exception as exc:
-        print(f"  [!] Aviso: não foi possível exportar template '{path}': {exc}")
+        print(f"  [!] Aviso: não foi possível exportar '{path}': {exc}")
+
+
+def provision_rack(api: ZabbixAPI, group_id: str, host: str = RACK_HOST,
+                   visible: str = RACK_VISIBLE) -> Dict[str, str]:
+    host_id = upsert_host(api, host, visible, group_id)
+    masters = {t: upsert_master_item(api, host_id, t) for t in TOPICOS}
+    for item in ITENS:
+        upsert_dependent_item(api, host_id, masters[item.topico], item)
+    prune_items(api, host_id, [master_key(t) for t in TOPICOS] + [i.chave for i in ITENS])
+    upsert_macros(api, host_id, MACROS)
+    ids = upsert_triggers(api, host_id, host)
+    export_host(api, host_id, EXPORT_FILE)
+    return ids
 
 
 # ============================================================
@@ -542,67 +507,32 @@ def export_template(api: ZabbixAPI, host_id: str, path: str) -> None:
 # ============================================================
 def main() -> None:
     print("=" * 64)
-    print("  CONFIGURAÇÃO DO ZABBIX 7.0 VIA IaC (Elo5System2 mTLS :8883)")
+    print("  PROVISIONAMENTO DO ZABBIX 7.0 (contrato do firmware, ADR-009)")
     print("=" * 64)
     print(f"Servidor : {ZABBIX_URL}")
-    print(f"Grupo    : {HOST_GROUP}")
-    print(f"Broker   : {MQTT_BROKER}:{MQTT_PORT} (mTLS)")
-    print(f"Nós      : {', '.join(n['host'] for n in NODES)}")
+    print(f"Host     : {RACK_HOST} (grupo {HOST_GROUP})")
+    print(f"Tópicos  : {MQTT_TOPIC_BASE}/{{{','.join(TOPICOS)}}} via sessão '{MQTT_SESSION}'")
     print()
 
     api = ZabbixAPI(API_URL, ZABBIX_USER, ZABBIX_PASSWORD)
-
     try:
-        print("[1/3] Autenticando na API JSON-RPC...")
+        print("[1/4] Autenticando na API JSON-RPC...")
         api.login()
         print("  [+] Autenticação OK")
 
-        print(f"\n[2/3] Garantindo grupo '{HOST_GROUP}'...")
+        print(f"\n[2/4] Grupo '{HOST_GROUP}' e hosts obsoletos...")
         group_id = upsert_group(api, HOST_GROUP)
+        delete_obsolete_hosts(api, OBSOLETE_HOSTS)
 
-        print("\n[3/3] Provisionando hosts, itens, macros, triggers e exports...")
-        for node in NODES:
-            host_name = node["host"]
-            visible_name = node["visible"]
-            topic = node["topic"]
+        print(f"\n[3/4] Host {RACK_HOST}: itens, macros e triggers...")
+        provision_rack(api, group_id)
 
-            print(f"\n--- Nó: {host_name} ({visible_name}) | Tópico: {topic} ---")
-            host_id = upsert_host(api, host_name, visible_name, group_id)
-            master_id = upsert_master_item(api, host_id, topic)
-
-            for item_cfg in node["items"]:
-                name, key, vtype, units, jpath, discard_missing = item_cfg
-                try:
-                    upsert_dependent_item(
-                        api=api,
-                        host_id=host_id,
-                        master_id=master_id,
-                        name=name,
-                        key=key,
-                        value_type=vtype,
-                        units=units,
-                        jsonpath=jpath,
-                        discard_if_missing=discard_missing,
-                    )
-                except Exception as exc:
-                    print(f"  [!] Falha no item '{name}' ({key}): {exc}")
-
-            upsert_macros(api, host_id, node["macros"])
-            upsert_triggers(api, host_id, host_name, topic)
-            export_template(api, host_id, node["export_file"])
-
+        print("\n[4/4] Services e SLA...")
         upsert_services_and_sla(api)
 
-        print()
-        print("=" * 64)
-        print("  ✅ PROVISIONAMENTO CONCLUÍDO COM SUCESSO")
-        print("=" * 64)
-        print(f"  Zabbix UI : {ZABBIX_URL}")
-        print(f"  Hosts     : {ZABBIX_URL}/zabbix.php?action=host.list")
-        print(f"  Problemas : {ZABBIX_URL}/zabbix.php?action=problem.view")
+        print("\n✅ Provisionamento concluído")
         print(f"  Dados     : {ZABBIX_URL}/zabbix.php?action=latest.view")
-        print()
-
+        print(f"  Problemas : {ZABBIX_URL}/zabbix.php?action=problem.view")
     except Exception as exc:
         print(f"\n❌ ERRO FATAL: {exc}")
         sys.exit(1)

@@ -26,12 +26,10 @@ def main() -> int:
     url = os.environ.get("ZABBIX_URL", "http://cpd-zabbix-web:8080/api_jsonrpc.php")
     user = os.environ.get("ZABBIX_USER", "Admin")
     password = os.environ.get("ZABBIX_PASS", "zabbix")
-    raw_triggers = os.environ.get("ZABBIX_TRIGGERS", "25233 25232 25231")
+    # Padrão: todas as triggers do host. ZABBIX_TRIGGERS (IDs) restringe a lista.
+    raw_triggers = os.environ.get("ZABBIX_TRIGGERS", "")
     trigger_ids = [t.strip() for t in raw_triggers.replace(",", " ").split() if t.strip()]
-
-    if not trigger_ids:
-        print("[FAIL] Nenhuma trigger informada em ZABBIX_TRIGGERS")
-        return 1
+    host = os.environ.get("ZABBIX_HOST", "esp32-rack-01")
 
     token = rpc(
         url,
@@ -50,7 +48,7 @@ def main() -> int:
             "method": "trigger.get",
             "params": {
                 "output": ["triggerid", "description", "value"],
-                "triggerids": trigger_ids,
+                **({"triggerids": trigger_ids} if trigger_ids else {"host": host}),
                 "sortfield": "triggerid",
             },
             "id": 2,
@@ -59,6 +57,11 @@ def main() -> int:
     )
 
     by_id = {str(item["triggerid"]): item for item in triggers}
+    if not trigger_ids:
+        trigger_ids = list(by_id)
+        if not trigger_ids:
+            print(f"[FAIL] Nenhuma trigger encontrada no host {host}")
+            return 1
     failed = False
 
     for tid in trigger_ids:

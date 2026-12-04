@@ -1,15 +1,15 @@
 zabbix_export:
   version: '7.0'
   host_groups:
-    - uuid: 77766872bbc743e29cbe119cfc8cb3a2
+    - uuid: e537801798a3435ea85b348fbf13c0f2
       name: CPD
   hosts:
     - host: esp32-rack-01
-      name: 'Rack 01 CPD (Nó 2)'
+      name: 'Rack 01 CPD'
       groups:
         - name: CPD
       items:
-        - name: Ambiente
+        - name: 'Estado do ambiente'
           type: DEPENDENT
           key: esp32.ambiente
           delay: '0'
@@ -18,11 +18,30 @@ zabbix_export:
           preprocessing:
             - type: JSONPATH
               parameters:
-                - $.ambiente
-              error_handler: DISCARD_VALUE
+                - $.estado
           master_item:
-            key: 'mqtt_status.sh["elo5/esp32-rack-01/status"]'
-        - name: 'Distância Rack'
+            key: 'mqtt.get[cpd,"publico/rack_monitor_ABCD1234/ambiente"]'
+          tags:
+            - tag: topico
+              value: ambiente
+        - name: 'Presença ativa'
+          type: DEPENDENT
+          key: esp32.ativo
+          delay: '0'
+          trends: '0'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.ativo
+            - type: BOOL_TO_DECIMAL
+              parameters:
+                - ''
+          master_item:
+            key: 'mqtt.get[cpd,"publico/rack_monitor_ABCD1234/status"]'
+          tags:
+            - tag: topico
+              value: status
+        - name: 'Distância no rack'
           type: DEPENDENT
           key: esp32.distancia
           delay: '0'
@@ -33,9 +52,17 @@ zabbix_export:
               parameters:
                 - $.dist_cm
               error_handler: DISCARD_VALUE
+            - type: IN_RANGE
+              parameters:
+                - '0'
+                - '1000'
+              error_handler: DISCARD_VALUE
           master_item:
-            key: 'mqtt_status.sh["elo5/esp32-rack-01/status"]'
-        - name: 'Estado Geral'
+            key: 'mqtt.get[cpd,"publico/rack_monitor_ABCD1234/status"]'
+          tags:
+            - tag: topico
+              value: status
+        - name: 'Estado geral'
           type: DEPENDENT
           key: esp32.estado
           delay: '0'
@@ -46,43 +73,99 @@ zabbix_export:
               parameters:
                 - $.estado
           master_item:
-            key: 'mqtt_status.sh["elo5/esp32-rack-01/status"]'
-        - name: Invasões
+            key: 'mqtt.get[cpd,"publico/rack_monitor_ABCD1234/status"]'
+          tags:
+            - tag: topico
+              value: status
+          triggers:
+            - expression: 'find(/esp32-rack-01/esp32.estado,,"regexp","^(INVASAO SALA|EMERGENCIA RACK)$")=1'
+              name: '[esp32-rack-01] Invasão ou emergência no rack'
+              priority: HIGH
+              dependencies:
+                - name: '[esp32-rack-01] Dispositivo desconectado do broker (LWT offline)'
+                  expression: 'find(/esp32-rack-01/esp32.lwt,,"like","offline")=1'
+                - name: '[esp32-rack-01] Sem heartbeat há {$ESP32.SEM_DADOS}'
+                  expression: 'nodata(/esp32-rack-01/esp32.heartbeat,{$ESP32.SEM_DADOS})=1'
+              tags:
+                - tag: servico
+                  value: seguranca-fisica
+        - name: Uptime
+          type: DEPENDENT
+          key: esp32.heartbeat
+          delay: '0'
+          units: s
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.uptime_s
+          master_item:
+            key: 'mqtt.get[cpd,"publico/rack_monitor_ABCD1234/heartbeat"]'
+          tags:
+            - tag: topico
+              value: heartbeat
+          triggers:
+            - expression: 'nodata(/esp32-rack-01/esp32.heartbeat,{$ESP32.SEM_DADOS})=1'
+              name: '[esp32-rack-01] Sem heartbeat há {$ESP32.SEM_DADOS}'
+              priority: AVERAGE
+              dependencies:
+                - name: '[esp32-rack-01] Dispositivo desconectado do broker (LWT offline)'
+                  expression: 'find(/esp32-rack-01/esp32.lwt,,"like","offline")=1'
+              tags:
+                - tag: servico
+                  value: conectividade
+        - name: 'Invasões (acumulado)'
           type: DEPENDENT
           key: esp32.invasoes
+          delay: '0'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.invasoes
+          master_item:
+            key: 'mqtt.get[cpd,"publico/rack_monitor_ABCD1234/status"]'
+          tags:
+            - tag: topico
+              value: status
+        - name: 'Luz da sala acesa'
+          type: DEPENDENT
+          key: esp32.luz
           delay: '0'
           trends: '0'
           preprocessing:
             - type: JSONPATH
               parameters:
-                - $.invasoes
-              error_handler: DISCARD_VALUE
+                - $.luz
+            - type: BOOL_TO_DECIMAL
+              parameters:
+                - ''
           master_item:
-            key: 'mqtt_status.sh["elo5/esp32-rack-01/status"]'
-          triggers:
-            - expression: last(/esp32-rack-01/esp32.invasoes)>0
-              name: '[esp32-rack-01] Invasão / violação detectada'
-              priority: HIGH
-              dependencies:
-                - name: '[esp32-rack-01] Sem telemetria MQTT há {$ESP32.SEM_DADOS}'
-                  expression: 'nodata(/esp32-rack-01/mqtt_status.sh["elo5/esp32-rack-01/status"],{$ESP32.SEM_DADOS})=1'
-              tags:
-                - tag: servico
-                  value: seguranca-fisica
-        - name: Luminosidade
+            key: 'mqtt.get[cpd,"publico/rack_monitor_ABCD1234/status"]'
+          tags:
+            - tag: topico
+              value: status
+        - name: 'Conexão MQTT (LWT)'
           type: DEPENDENT
-          key: esp32.luz
+          key: esp32.lwt
           delay: '0'
           value_type: TEXT
           trends: '0'
           preprocessing:
             - type: JSONPATH
               parameters:
-                - $.luz
-              error_handler: DISCARD_VALUE
+                - $.status
           master_item:
-            key: 'mqtt_status.sh["elo5/esp32-rack-01/status"]'
-        - name: 'Modo Operação'
+            key: 'mqtt.get[cpd,"publico/rack_monitor_ABCD1234/status/lwt"]'
+          tags:
+            - tag: topico
+              value: status/lwt
+          triggers:
+            - expression: 'find(/esp32-rack-01/esp32.lwt,,"like","offline")=1'
+              name: '[esp32-rack-01] Dispositivo desconectado do broker (LWT offline)'
+              priority: AVERAGE
+              tags:
+                - tag: servico
+                  value: conectividade
+        - name: 'Modo de operação'
           type: DEPENDENT
           key: esp32.modo
           delay: '0'
@@ -93,29 +176,71 @@ zabbix_export:
               parameters:
                 - $.modo
           master_item:
-            key: 'mqtt_status.sh["elo5/esp32-rack-01/status"]'
-        - name: 'Porta Rack'
+            key: 'mqtt.get[cpd,"publico/rack_monitor_ABCD1234/status"]'
+          tags:
+            - tag: topico
+              value: status
+        - name: 'Porta do rack aberta'
           type: DEPENDENT
           key: esp32.porta
           delay: '0'
-          value_type: TEXT
           trends: '0'
           preprocessing:
             - type: JSONPATH
               parameters:
                 - $.porta
+            - type: BOOL_TO_DECIMAL
+              parameters:
+                - ''
+            - type: DISCARD_UNCHANGED
+              parameters:
+                - ''
           master_item:
-            key: 'mqtt_status.sh["elo5/esp32-rack-01/status"]'
+            key: 'mqtt.get[cpd,"publico/rack_monitor_ABCD1234/status"]'
+          tags:
+            - tag: topico
+              value: status
           triggers:
-            - expression: 'last(/esp32-rack-01/esp32.porta)="ABERTA" and count(/esp32-rack-01/esp32.porta,{$PORTA.TEMPO},"ne","ABERTA")=0'
-              name: '[esp32-rack-01] Porta aberta por mais de {$PORTA.TEMPO}'
+            - expression: 'last(/esp32-rack-01/esp32.porta)=1 and nodata(/esp32-rack-01/esp32.porta,{$PORTA.TEMPO})=1'
+              name: '[esp32-rack-01] Porta do rack aberta há mais de {$PORTA.TEMPO}'
               priority: AVERAGE
               dependencies:
-                - name: '[esp32-rack-01] Sem telemetria MQTT há {$ESP32.SEM_DADOS}'
-                  expression: 'nodata(/esp32-rack-01/mqtt_status.sh["elo5/esp32-rack-01/status"],{$ESP32.SEM_DADOS})=1'
+                - name: '[esp32-rack-01] Dispositivo desconectado do broker (LWT offline)'
+                  expression: 'find(/esp32-rack-01/esp32.lwt,,"like","offline")=1'
+                - name: '[esp32-rack-01] Sem heartbeat há {$ESP32.SEM_DADOS}'
+                  expression: 'nodata(/esp32-rack-01/esp32.heartbeat,{$ESP32.SEM_DADOS})=1'
               tags:
                 - tag: servico
                   value: seguranca-fisica
+        - name: 'Sensor DHT22 OK'
+          type: DEPENDENT
+          key: esp32.sensor_dht_ok
+          delay: '0'
+          trends: '0'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.sensor_dht_ok
+            - type: BOOL_TO_DECIMAL
+              parameters:
+                - ''
+          master_item:
+            key: 'mqtt.get[cpd,"publico/rack_monitor_ABCD1234/ambiente"]'
+          tags:
+            - tag: topico
+              value: ambiente
+          triggers:
+            - expression: last(/esp32-rack-01/esp32.sensor_dht_ok)=0
+              name: '[esp32-rack-01] Sensor DHT22 sem leitura válida'
+              priority: WARNING
+              dependencies:
+                - name: '[esp32-rack-01] Dispositivo desconectado do broker (LWT offline)'
+                  expression: 'find(/esp32-rack-01/esp32.lwt,,"like","offline")=1'
+                - name: '[esp32-rack-01] Sem heartbeat há {$ESP32.SEM_DADOS}'
+                  expression: 'nodata(/esp32-rack-01/esp32.heartbeat,{$ESP32.SEM_DADOS})=1'
+              tags:
+                - tag: servico
+                  value: climatizacao
         - name: Temperatura
           type: DEPENDENT
           key: esp32.temp
@@ -126,15 +251,25 @@ zabbix_export:
             - type: JSONPATH
               parameters:
                 - $.temp_c
+            - type: IN_RANGE
+              parameters:
+                - '-40'
+                - '80'
+              error_handler: DISCARD_VALUE
           master_item:
-            key: 'mqtt_status.sh["elo5/esp32-rack-01/status"]'
+            key: 'mqtt.get[cpd,"publico/rack_monitor_ABCD1234/ambiente"]'
+          tags:
+            - tag: topico
+              value: ambiente
           triggers:
             - expression: 'min(/esp32-rack-01/esp32.temp,1m)>{$TEMP.CRITICO}'
               name: '[esp32-rack-01] Temperatura crítica acima de {$TEMP.CRITICO}°C'
               priority: HIGH
               dependencies:
-                - name: '[esp32-rack-01] Sem telemetria MQTT há {$ESP32.SEM_DADOS}'
-                  expression: 'nodata(/esp32-rack-01/mqtt_status.sh["elo5/esp32-rack-01/status"],{$ESP32.SEM_DADOS})=1'
+                - name: '[esp32-rack-01] Dispositivo desconectado do broker (LWT offline)'
+                  expression: 'find(/esp32-rack-01/esp32.lwt,,"like","offline")=1'
+                - name: '[esp32-rack-01] Sem heartbeat há {$ESP32.SEM_DADOS}'
+                  expression: 'nodata(/esp32-rack-01/esp32.heartbeat,{$ESP32.SEM_DADOS})=1'
               tags:
                 - tag: servico
                   value: climatizacao
@@ -142,8 +277,10 @@ zabbix_export:
               name: '[esp32-rack-01] Temperatura em alerta acima de {$TEMP.ALERTA}°C'
               priority: WARNING
               dependencies:
-                - name: '[esp32-rack-01] Sem telemetria MQTT há {$ESP32.SEM_DADOS}'
-                  expression: 'nodata(/esp32-rack-01/mqtt_status.sh["elo5/esp32-rack-01/status"],{$ESP32.SEM_DADOS})=1'
+                - name: '[esp32-rack-01] Dispositivo desconectado do broker (LWT offline)'
+                  expression: 'find(/esp32-rack-01/esp32.lwt,,"like","offline")=1'
+                - name: '[esp32-rack-01] Sem heartbeat há {$ESP32.SEM_DADOS}'
+                  expression: 'nodata(/esp32-rack-01/esp32.heartbeat,{$ESP32.SEM_DADOS})=1'
                 - name: '[esp32-rack-01] Temperatura crítica acima de {$TEMP.CRITICO}°C'
                   expression: 'min(/esp32-rack-01/esp32.temp,1m)>{$TEMP.CRITICO}'
               tags:
@@ -159,21 +296,81 @@ zabbix_export:
             - type: JSONPATH
               parameters:
                 - $.umid_pct
+            - type: IN_RANGE
+              parameters:
+                - '0'
+                - '100'
+              error_handler: DISCARD_VALUE
           master_item:
-            key: 'mqtt_status.sh["elo5/esp32-rack-01/status"]'
-        - name: 'MQTT Status (elo5/esp32-rack-01/status)'
-          type: EXTERNAL
-          key: 'mqtt_status.sh["elo5/esp32-rack-01/status"]'
-          delay: 30s
-          value_type: TEXT
-          trends: '0'
+            key: 'mqtt.get[cpd,"publico/rack_monitor_ABCD1234/ambiente"]'
+          tags:
+            - tag: topico
+              value: ambiente
           triggers:
-            - expression: 'nodata(/esp32-rack-01/mqtt_status.sh["elo5/esp32-rack-01/status"],{$ESP32.SEM_DADOS})=1'
-              name: '[esp32-rack-01] Sem telemetria MQTT há {$ESP32.SEM_DADOS}'
-              priority: AVERAGE
+            - expression: 'min(/esp32-rack-01/esp32.umid,1m)>{$UMID.CRITICO}'
+              name: '[esp32-rack-01] Umidade crítica acima de {$UMID.CRITICO}%'
+              priority: HIGH
+              dependencies:
+                - name: '[esp32-rack-01] Dispositivo desconectado do broker (LWT offline)'
+                  expression: 'find(/esp32-rack-01/esp32.lwt,,"like","offline")=1'
+                - name: '[esp32-rack-01] Sem heartbeat há {$ESP32.SEM_DADOS}'
+                  expression: 'nodata(/esp32-rack-01/esp32.heartbeat,{$ESP32.SEM_DADOS})=1'
               tags:
                 - tag: servico
-                  value: conectividade
+                  value: climatizacao
+            - expression: 'min(/esp32-rack-01/esp32.umid,1m)>{$UMID.ALERTA}'
+              name: '[esp32-rack-01] Umidade em alerta acima de {$UMID.ALERTA}%'
+              priority: WARNING
+              dependencies:
+                - name: '[esp32-rack-01] Dispositivo desconectado do broker (LWT offline)'
+                  expression: 'find(/esp32-rack-01/esp32.lwt,,"like","offline")=1'
+                - name: '[esp32-rack-01] Sem heartbeat há {$ESP32.SEM_DADOS}'
+                  expression: 'nodata(/esp32-rack-01/esp32.heartbeat,{$ESP32.SEM_DADOS})=1'
+                - name: '[esp32-rack-01] Umidade crítica acima de {$UMID.CRITICO}%'
+                  expression: 'min(/esp32-rack-01/esp32.umid,1m)>{$UMID.CRITICO}'
+              tags:
+                - tag: servico
+                  value: climatizacao
+        - name: 'MQTT ambiente (bruto)'
+          type: ZABBIX_ACTIVE
+          key: 'mqtt.get[cpd,"publico/rack_monitor_ABCD1234/ambiente"]'
+          delay: '0'
+          history: 7d
+          value_type: TEXT
+          trends: '0'
+          tags:
+            - tag: fonte
+              value: mqtt
+        - name: 'MQTT heartbeat (bruto)'
+          type: ZABBIX_ACTIVE
+          key: 'mqtt.get[cpd,"publico/rack_monitor_ABCD1234/heartbeat"]'
+          delay: '0'
+          history: 7d
+          value_type: TEXT
+          trends: '0'
+          tags:
+            - tag: fonte
+              value: mqtt
+        - name: 'MQTT status (bruto)'
+          type: ZABBIX_ACTIVE
+          key: 'mqtt.get[cpd,"publico/rack_monitor_ABCD1234/status"]'
+          delay: '0'
+          history: 7d
+          value_type: TEXT
+          trends: '0'
+          tags:
+            - tag: fonte
+              value: mqtt
+        - name: 'MQTT status/lwt (bruto)'
+          type: ZABBIX_ACTIVE
+          key: 'mqtt.get[cpd,"publico/rack_monitor_ABCD1234/status/lwt"]'
+          delay: '0'
+          history: 7d
+          value_type: TEXT
+          trends: '0'
+          tags:
+            - tag: fonte
+              value: mqtt
       macros:
         - macro: '{$ESP32.SEM_DADOS}'
           value: 2m

@@ -1,164 +1,288 @@
 #!/usr/bin/env python3
 """
-Suíte de Testes Ponta a Ponta (E2E) — Rack CPD (esp32-rack-01)
-Valida ingestão MQTT mTLS (8883), itens dependentes no Zabbix 7.0 e disparo/recuperação
-das triggers 25232 (Temperatura), 25235 (Porta Aberta) e 25236 (Invasão).
+Suíte E2E do rack (ADR-009, D5): firmware → broker local (mTLS) → agent 2 → Zabbix.
+
+Publica PAYLOADS REAIS do firmware (tests/fixtures/firmware) nos tópicos reais
+do broker local (<MQTT_TOPIC_BASE>/{status,ambiente,heartbeat,status/lwt}) e
+confere, para cada cenário, os itens e a transição PROBLEM → OK das triggers.
+As triggers são localizadas PELO NOME, a partir da mesma definição usada no
+provisionamento (configurar_zabbix.TRIGGERS): não há ID fixo.
+
+Enquanto roda, uma thread imita o firmware publicando /ambiente e /heartbeat
+a cada E2E_INTERVALO_SEC. As mensagens retidas existentes antes da suíte são
+restauradas no final.
+
+ATENÇÃO: injeta dados no host real (esp32-rack-01). Use em ambiente de teste.
+
+Variáveis: ZABBIX_URL, ZABBIX_USER, ZABBIX_PASSWORD, ZABBIX_HOST, MQTT_CONTAINER,
+MQTT_PORT, MQTT_CA_FILE, MQTT_CERT_FILE, MQTT_KEY_FILE, MQTT_TOPIC_BASE,
+E2E_CENARIOS (ex.: "invasao,porta"; padrão: todos), E2E_INTERVALO_SEC,
+E2E_REPORT_DIR.
 """
+
+from __future__ import annotations
 
 import json
 import os
-import shutil
 import subprocess
 import sys
+import threading
 import time
-import urllib.request
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
 
-ZABBIX_URL = os.getenv("ZABBIX_URL", "http://localhost:8080/api_jsonrpc.php")
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+import configurar_zabbix as cz  # noqa: E402 — fonte única de itens e triggers
+
+FIXTURES = ROOT / "tests" / "fixtures" / "firmware"
+
+ZABBIX_URL = cz._normalize_zabbix_url(os.getenv("ZABBIX_URL", "http://localhost:8080"))
 ZABBIX_USER = os.getenv("ZABBIX_USER", "Admin")
 ZABBIX_PASSWORD = os.getenv("ZABBIX_PASSWORD") or os.getenv("ZABBIX_PASS", "zabbix")
-ZABBIX_TOKEN = os.getenv("ZABBIX_TOKEN", "").strip()
-HOST_NAME = os.getenv("ZABBIX_HOST", "esp32-rack-01")
+HOST_NAME = os.getenv("ZABBIX_HOST", cz.RACK_HOST)
 
-MQTT_CONTAINER = os.getenv("MQTT_CONTAINER", "cpd-mosquitto")
+MQTT_HOST = os.getenv("MQTT_CONTAINER", "cpd-mosquitto")
 MQTT_PORT = int(os.getenv("MQTT_PORT", "8883"))
-MQTT_TOPIC = os.getenv("MQTT_TOPIC", "elo5/esp32-rack-01/status")
+MQTT_CA_FILE = os.getenv("MQTT_CA_FILE", "/app/certs/ca.crt")
+MQTT_CERT_FILE = os.getenv("MQTT_CERT_FILE", "/app/certs/client.crt")
+MQTT_KEY_FILE = os.getenv("MQTT_KEY_FILE", "/app/certs/client.key")
+TOPIC_BASE = os.getenv("MQTT_TOPIC_BASE", cz.MQTT_TOPIC_BASE).rstrip("/")
+RETIDOS = ("status/lwt", "status", "ambiente")
 
-CONTAINER_CA_FILE = "/mosquitto/certs/ca.crt"
-CONTAINER_CERT_FILE = "/mosquitto/certs/zabbix-client.crt"
-CONTAINER_KEY_FILE = "/mosquitto/certs/zabbix-client.key"
-
-TEST_HIGH_TEMP = float(os.getenv("TEST_HIGH_TEMP", "34.5"))
-POLL_TIMEOUT_SEC = int(os.getenv("POLL_TIMEOUT_SEC", "60"))
+INTERVALO_SEC = float(os.getenv("E2E_INTERVALO_SEC", "15"))
 POLL_INTERVAL_SEC = 3
-
-TRIGGER_TEMP_ID = os.getenv("TRIGGER_TEMP_ID", "25232")
-TRIGGER_PORTA_ID = os.getenv("TRIGGER_PORTA_ID", "25235")
-TRIGGER_INVASAO_ID = os.getenv("TRIGGER_INVASAO_ID", "25236")
-
-BASELINE_PAYLOAD = {
-    "device_id": "esp32-rack-01",
-    "temp_c": 23.4,
-    "umid_pct": 47.5,
-    "porta": "FECHADA",
-    "modo": "ARMADO",
-    "estado": "NORMAL",
-    "dist_cm": 85.0,
-    "invasoes": 0,
-    "ambiente": "CPD_PRINCIPAL",
-    "luz": "CLARO",
-    "simulated": True,
-}
-
-
-class ZabbixClient:
-    def __init__(self, url: str, user: str, password: str, token: str = ""):
-        self.url = url if url.endswith("/api_jsonrpc.php") else f"{url.rstrip('/')}/api_jsonrpc.php"
-        self.user = user
-        self.password = password
-        self.token = token
-        self._req_id = 0
-
-    def call(self, method: str, params: dict, auth: bool = True):
-        self._req_id += 1
-        payload = {"jsonrpc": "2.0", "method": method, "params": params, "id": self._req_id}
-        headers = {"Content-Type": "application/json-rpc"}
-        if auth and self.token:
-            headers["Authorization"] = f"Bearer {self.token}"
-
-        req = urllib.request.Request(
-            self.url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers=headers,
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            body = json.loads(resp.read().decode("utf-8"))
-
-        if "error" in body:
-            raise RuntimeError(f"Erro API Zabbix ({method}): {body['error']}")
-        return body["result"]
-
-    def login(self) -> None:
-        if self.token:
-            # Valida se o token configurado está ativo
-            try:
-                self.call("host.get", {"output": ["hostid"], "limit": 1}, auth=True)
-                return
-            except Exception:
-                self.token = ""
-        self.token = self.call(
-            "user.login",
-            {"username": self.user, "password": self.password},
-            auth=False,
-        )
-
-
-def publish_mqtt(payload_dict: dict, retain: bool = True) -> None:
-    if not shutil.which("mosquitto_pub"):
-        raise RuntimeError("Binário 'mosquitto_pub' não encontrado no PATH.")
-
-    raw_json = json.dumps(payload_dict, separators=(",", ":"))
-    ca_file = os.getenv("MQTT_CA_FILE", "/app/certs/ca.crt")
-    cert_file = os.getenv("MQTT_CERT_FILE", "/app/certs/zabbix-client.crt")
-    key_file = os.getenv("MQTT_KEY_FILE", "/app/certs/zabbix-client.key")
-
-    cmd = [
-        "mosquitto_pub",
-        "-h", MQTT_CONTAINER,
-        "-p", str(MQTT_PORT),
-    ]
-    if MQTT_PORT == 8883:
-        cmd.extend([
-            "--cafile", ca_file,
-            "--cert", cert_file,
-            "--key", key_file,
-        ])
-    cmd.extend(["-t", MQTT_TOPIC, "-m", raw_json])
-    if retain:
-        cmd.append("-r")
-
-    subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=15)
-
-
-
-def wait_for_item(client: ZabbixClient, itemid: str, predicate, label: str, timeout: int = POLL_TIMEOUT_SEC) -> str:
-    deadline = time.time() + timeout
-    last_val = None
-    while time.time() < deadline:
-        res = client.call("item.get", {"output": ["itemid", "lastvalue"], "itemids": [itemid]})
-        if res:
-            last_val = res[0].get("lastvalue")
-            if last_val is not None and predicate(last_val):
-                return str(last_val)
-        time.sleep(POLL_INTERVAL_SEC)
-    raise TimeoutError(f"Timeout ({timeout}s) aguardando {label} (itemid={itemid}, último valor={last_val!r})")
-
-
-def wait_for_trigger(client: ZabbixClient, triggerid: str, expected_value: str, label: str, timeout: int = POLL_TIMEOUT_SEC) -> str:
-    """expected_value: '1' para PROBLEM, '0' para OK."""
-    deadline = time.time() + timeout
-    last_state = None
-    state_name = "PROBLEM (1)" if expected_value == "1" else "OK (0)"
-    while time.time() < deadline:
-        res = client.call(
-            "trigger.get",
-            {"output": ["triggerid", "description", "value"], "triggerids": [triggerid]},
-        )
-        if res:
-            last_state = str(res[0].get("value"))
-            if last_state == expected_value:
-                return last_state
-        time.sleep(POLL_INTERVAL_SEC)
-    raise TimeoutError(
-        f"Timeout ({timeout}s) aguardando trigger {triggerid} ({label}) -> {state_name} (atual={last_state!r})"
-    )
-
-
 REPORT_DIR = Path(os.getenv("E2E_REPORT_DIR", "reports"))
 
 
+# ============================================================
+# MQTT
+# ============================================================
+def fixture(nome: str, **alteracoes: Any) -> Dict[str, Any]:
+    payload = json.loads((FIXTURES / f"{nome}.json").read_text(encoding="utf-8"))
+    payload.update(alteracoes)
+    return payload
+
+
+def _tls_args() -> List[str]:
+    return ["-h", MQTT_HOST, "-p", str(MQTT_PORT),
+            "--cafile", MQTT_CA_FILE, "--cert", MQTT_CERT_FILE, "--key", MQTT_KEY_FILE]
+
+
+def publish_mqtt(topico: str, payload: Any, retain: bool = False) -> None:
+    corpo = payload if isinstance(payload, str) else json.dumps(payload, separators=(",", ":"))
+    cmd = ["mosquitto_pub", *_tls_args(), "-t", f"{TOPIC_BASE}/{topico}", "-s"]
+    if retain:
+        cmd.append("-r")
+    subprocess.run(cmd, input=corpo, check=True, capture_output=True, text=True, timeout=15)
+
+
+def snapshot_retidos() -> Dict[str, Optional[str]]:
+    """Mensagem retida atual de cada tópico retido (None se não houver)."""
+    snap: Dict[str, Optional[str]] = {}
+    for topico in RETIDOS:
+        r = subprocess.run(
+            ["mosquitto_sub", *_tls_args(), "-t", f"{TOPIC_BASE}/{topico}",
+             "--retained-only", "-C", "1", "-W", "2"],
+            capture_output=True, text=True, timeout=15,
+        )
+        texto = r.stdout.strip()
+        snap[topico] = texto if r.returncode == 0 and texto else None
+    return snap
+
+
+def restaurar_retidos(snap: Dict[str, Optional[str]]) -> None:
+    for topico, corpo in snap.items():
+        if corpo is not None:
+            publish_mqtt(topico, corpo, retain=True)
+
+
+class SimuladorFirmware(threading.Thread):
+    """Publica /heartbeat e /ambiente periodicamente, como o firmware (a cada 30 s)."""
+
+    def __init__(self, intervalo: float = INTERVALO_SEC, publicar: Callable = None):
+        super().__init__(daemon=True)
+        self.intervalo = intervalo
+        self.publicar = publicar or (lambda *a, **k: publish_mqtt(*a, **k))
+        self.ambiente = fixture("ambiente__normal")
+        self.ativo = threading.Event()
+        self.ativo.set()
+        self._parar = threading.Event()
+        self.uptime = 0
+        self.erro: Optional[Exception] = None
+
+    def definir_ambiente(self, payload: Dict[str, Any]) -> None:
+        self.ambiente = payload
+        if self.ativo.is_set():
+            self.publicar("ambiente", payload, retain=True)
+
+    def run(self) -> None:
+        while not self._parar.is_set():
+            if self.ativo.is_set():
+                try:
+                    self.uptime += int(self.intervalo)
+                    self.publicar("heartbeat", fixture("heartbeat__rtc", uptime_s=self.uptime))
+                    self.publicar("ambiente", self.ambiente, retain=True)
+                except Exception as exc:  # registrado e reportado pelo cenário
+                    self.erro = exc
+            self._parar.wait(self.intervalo)
+
+    def parar(self) -> None:
+        self._parar.set()
+
+
+# ============================================================
+# ZABBIX
+# ============================================================
+ZabbixClient = cz.ZabbixAPI
+
+
+def aguardar(condicao: Callable[[], Any], descricao: str, timeout: float) -> Any:
+    limite = time.monotonic() + timeout
+    ultimo = None
+    while time.monotonic() < limite:
+        ok, ultimo = condicao()
+        if ok:
+            return ultimo
+        time.sleep(POLL_INTERVAL_SEC)
+    raise TimeoutError(f"Timeout ({timeout:.0f}s) aguardando {descricao} (último: {ultimo!r})")
+
+
+def resolver_triggers(api, host: str = HOST_NAME) -> Dict[str, str]:
+    """slug → triggerid, casando a descrição gerada pelo provisionamento."""
+    por_desc = {t["description"]: t["triggerid"]
+                for t in api.call("trigger.get", {"host": host, "output": ["triggerid", "description"]})}
+    ids, faltando = {}, []
+    for trig in cz.TRIGGERS:
+        desc = cz.trigger_description(host, trig)
+        if desc in por_desc:
+            ids[trig.slug] = por_desc[desc]
+        else:
+            faltando.append(desc)
+    if faltando:
+        raise RuntimeError("Triggers ausentes (rode `make setup-triggers`): " + "; ".join(faltando))
+    return ids
+
+
+def aguardar_item(api, chave: str, predicado: Callable[[str], bool], timeout: float = 60) -> str:
+    def cond():
+        r = api.call("item.get", {"host": HOST_NAME, "filter": {"key_": [chave]},
+                                  "output": ["lastvalue", "state", "error"]})
+        if not r:
+            return False, "item inexistente"
+        if r[0]["state"] == "1":
+            return False, f"não suportado: {r[0]['error']}"
+        valor = r[0]["lastvalue"]
+        try:
+            return predicado(valor), valor
+        except ValueError:
+            return False, valor
+    return aguardar(cond, f"item {chave}", timeout)
+
+
+def aguardar_trigger(api, triggerid: str, valor: str, rotulo: str, timeout: float) -> None:
+    estado = "PROBLEM" if valor == "1" else "OK"
+
+    def cond():
+        r = api.call("trigger.get", {"triggerids": [triggerid], "output": ["value"]})
+        atual = r[0]["value"] if r else None
+        return atual == valor, atual
+    aguardar(cond, f"trigger '{rotulo}' → {estado}", timeout)
+
+
+# ============================================================
+# CENÁRIOS
+# ============================================================
+@dataclass
+class Cenario:
+    nome: str
+    slugs: List[str]
+    provocar: Callable[["Contexto"], None]
+    normalizar: Callable[["Contexto"], None]
+    itens: Dict[str, Callable[[str], bool]] = field(default_factory=dict)
+    timeout: float = 120
+
+
+@dataclass
+class Contexto:
+    api: Any
+    sim: SimuladorFirmware
+
+
+def _status(nome: str) -> Callable[[Contexto], None]:
+    return lambda ctx: publish_mqtt("status", fixture(nome), retain=True)
+
+
+def _ambiente(nome: str, **alt: Any) -> Callable[[Contexto], None]:
+    return lambda ctx: ctx.sim.definir_ambiente(fixture(nome, **alt))
+
+
+def _lwt(nome: str) -> Callable[[Contexto], None]:
+    return lambda ctx: publish_mqtt("status/lwt", fixture(nome), retain=True)
+
+
+def _silenciar(ctx: Contexto) -> None:
+    ctx.sim.ativo.clear()
+
+
+def _retomar(ctx: Contexto) -> None:
+    ctx.sim.ativo.set()
+    publish_mqtt("heartbeat", fixture("heartbeat__rtc"))
+
+
+CENARIOS: List[Cenario] = [
+    Cenario("invasao", ["invasao"], _status("status__invasao"), _status("status__normal"),
+            {"esp32.estado": lambda v: v == "INVASAO SALA"}, timeout=60),
+    # nodata() é avaliado pelo timer do servidor: até {$PORTA.TEMPO} + ~30 s.
+    Cenario("porta", ["porta"], _status("status__porta_aberta_boot"), _status("status__normal"),
+            {"esp32.porta": lambda v: v == "1"}, timeout=150),
+    # min(...,1m): precisa de 1 min de leituras altas para disparar e para normalizar.
+    Cenario("clima", ["temp_crit", "umid_crit"], _ambiente("ambiente__critico", umid_pct=86.0),
+            _ambiente("ambiente__normal"),
+            {"esp32.temp": lambda v: float(v) > 32, "esp32.umid": lambda v: float(v) > 80}, timeout=150),
+    Cenario("sensor", ["sensor_dht"], _ambiente("ambiente__sensor_perdido_boot"),
+            _ambiente("ambiente__normal"), {"esp32.sensor_dht_ok": lambda v: v == "0"}, timeout=60),
+    Cenario("lwt", ["lwt_offline"], _lwt("lwt__offline"), _lwt("lwt__online"),
+            {"esp32.lwt": lambda v: v == "offline"}, timeout=60),
+    # {$ESP32.SEM_DADOS} = 2m sem heartbeat + intervalo do timer.
+    Cenario("heartbeat", ["sem_heartbeat"], _silenciar, _retomar, timeout=210),
+]
+
+
+def preparar(ctx: Contexto, ids: Dict[str, str]) -> None:
+    _lwt("lwt__online")(ctx)
+    _status("status__normal")(ctx)
+    ctx.sim.definir_ambiente(fixture("ambiente__normal"))
+    aguardar_item(ctx.api, "esp32.lwt", lambda v: v == "online")
+    aguardar_item(ctx.api, "esp32.estado", lambda v: v == "NORMAL")
+    for slug, tid in ids.items():
+        aguardar_trigger(ctx.api, tid, "0", slug, timeout=180)
+
+
+def executar(ctx: Contexto, ids: Dict[str, str], cenario: Cenario, n: int, total: int) -> None:
+    inicio = time.monotonic()
+    cenario.provocar(ctx)
+    for chave, pred in cenario.itens.items():
+        aguardar_item(ctx.api, chave, pred)
+    for slug in cenario.slugs:
+        aguardar_trigger(ctx.api, ids[slug], "1", slug, cenario.timeout)
+    t_problem = time.monotonic() - inicio
+    cenario.normalizar(ctx)
+    for slug in cenario.slugs:
+        aguardar_trigger(ctx.api, ids[slug], "0", slug, cenario.timeout)
+    if ctx.sim.erro:
+        raise RuntimeError(f"Simulador do firmware falhou: {ctx.sim.erro}")
+    print(f"[{n}/{total}] {cenario.nome}: PROBLEM em {t_problem:.0f}s, OK em "
+          f"{time.monotonic() - inicio - t_problem:.0f}s ({', '.join(cenario.slugs)})")
+
+
+# ============================================================
+# RELATÓRIO
+# ============================================================
 def export_e2e_report(
     started_at_utc: datetime,
     trigger_ids: list[str],
@@ -173,35 +297,24 @@ def export_e2e_report(
     prob_by_tid = {str(ev["objectid"]): ev for ev in problems}
     ok_by_tid = {str(ev["objectid"]): ev for ev in recoveries}
 
+    def _iso(clock: Optional[int]) -> Optional[str]:
+        return datetime.fromtimestamp(clock, tz=timezone.utc).isoformat() if clock is not None else None
+
     triggers_summary = []
     for tid in [str(t) for t in trigger_ids]:
         ev_p = prob_by_tid.get(tid)
         ev_o = ok_by_tid.get(tid)
         p_clock = int(ev_p["clock"]) if ev_p else None
         o_clock = int(ev_o["clock"]) if ev_o else None
-        triggers_summary.append(
-            {
-                "triggerid": tid,
-                "name": (ev_p or ev_o or {}).get("name", ""),
-                "problem_eventid": str(ev_p["eventid"]) if ev_p else None,
-                "problem_timestamp_utc": (
-                    datetime.fromtimestamp(p_clock, tz=timezone.utc).isoformat()
-                    if p_clock is not None
-                    else None
-                ),
-                "ok_eventid": str(ev_o["eventid"]) if ev_o else None,
-                "ok_timestamp_utc": (
-                    datetime.fromtimestamp(o_clock, tz=timezone.utc).isoformat()
-                    if o_clock is not None
-                    else None
-                ),
-                "recovery_seconds": (
-                    o_clock - p_clock
-                    if (p_clock is not None and o_clock is not None)
-                    else None
-                ),
-            }
-        )
+        triggers_summary.append({
+            "triggerid": tid,
+            "name": (ev_p or ev_o or {}).get("name", ""),
+            "problem_eventid": str(ev_p["eventid"]) if ev_p else None,
+            "problem_timestamp_utc": _iso(p_clock),
+            "ok_eventid": str(ev_o["eventid"]) if ev_o else None,
+            "ok_timestamp_utc": _iso(o_clock),
+            "recovery_seconds": o_clock - p_clock if p_clock is not None and o_clock is not None else None,
+        })
 
     payload = {
         "schema_version": "1.0",
@@ -213,22 +326,17 @@ def export_e2e_report(
         "error": error_message,
         "summary": {
             "total_triggers": len(triggers_summary),
-            "passed": sum(
-                1 for t in triggers_summary if t["problem_eventid"] and t["ok_eventid"]
-            ),
-            "failed": sum(
-                1 for t in triggers_summary if not (t["problem_eventid"] and t["ok_eventid"])
-            ),
+            "passed": sum(1 for t in triggers_summary if t["problem_eventid"] and t["ok_eventid"]),
+            "failed": sum(1 for t in triggers_summary if not (t["problem_eventid"] and t["ok_eventid"])),
         },
         "triggers": triggers_summary,
     }
 
     stamp = finished_at_utc.strftime("%Y%m%d_%H%M%S")
     history_file = REPORT_DIR / f"e2e_{stamp}.json"
-    latest_file = REPORT_DIR / "e2e_latest.json"
     rendered = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
     history_file.write_text(rendered, encoding="utf-8")
-    latest_file.write_text(rendered, encoding="utf-8")
+    (REPORT_DIR / "e2e_latest.json").write_text(rendered, encoding="utf-8")
     return history_file
 
 
@@ -239,64 +347,29 @@ def audit_generated_events(
     wait_timeout: float = 5.0,
     started_at_utc: datetime | None = None,
 ) -> Path:
-    """Consulta event.get no Zabbix, imprime os eventids e falha se faltar PROBLEM ou OK."""
+    """Confere em event.get um PROBLEM e um OK por trigger e grava o relatório."""
     expected = {str(tid) for tid in trigger_ids}
     deadline = time.monotonic() + wait_timeout
-    events: list[dict] = []
-    problems: list[dict] = []
-    recoveries: list[dict] = []
-    missing_problem: list[str] = []
-    missing_ok: list[str] = []
-
     while True:
-        events = (
-            rpc_client.call(
-                "event.get",
-                {
-                    "output": ["eventid", "objectid", "clock", "ns", "value", "name"],
-                    "source": 0,
-                    "object": 0,
-                    "objectids": trigger_ids,
-                    "time_from": time_from,
-                    "sortfield": ["clock", "eventid"],
-                    "sortorder": "ASC",
-                },
-            )
-            or []
-        )
-
+        events = rpc_client.call("event.get", {
+            "output": ["eventid", "objectid", "clock", "ns", "value", "name"],
+            "source": 0, "object": 0, "objectids": trigger_ids, "time_from": time_from,
+            "sortfield": ["clock", "eventid"], "sortorder": "ASC",
+        }) or []
         problems = [ev for ev in events if str(ev.get("value")) == "1"]
         recoveries = [ev for ev in events if str(ev.get("value")) == "0"]
-
-        got_problem = {str(ev.get("objectid")) for ev in problems}
-        got_ok = {str(ev.get("objectid")) for ev in recoveries}
-
-        missing_problem = sorted(expected - got_problem)
-        missing_ok = sorted(expected - got_ok)
-
-        if not missing_problem and not missing_ok:
-            break
-        if time.monotonic() >= deadline:
+        missing_problem = sorted(expected - {str(ev.get("objectid")) for ev in problems})
+        missing_ok = sorted(expected - {str(ev.get("objectid")) for ev in recoveries})
+        if (not missing_problem and not missing_ok) or time.monotonic() >= deadline:
             break
         time.sleep(0.5)
 
     print("\n" + "-" * 72)
-    print(f"AUDITORIA DE EVENTOS ZABBIX (desde epoch={time_from})")
-    print("-" * 72)
-    print(
-        f"Total de eventos: {len(events)} "
-        f"| PROBLEM: {len(problems)} | OK: {len(recoveries)}"
-    )
-
+    print(f"AUDITORIA DE EVENTOS (desde epoch={time_from}) | PROBLEM: {len(problems)} | OK: {len(recoveries)}")
     for label, group in (("PROBLEM", problems), ("OK", recoveries)):
-        ids = [str(ev["eventid"]) for ev in group]
-        print(f"  [{label}] eventids: {', '.join(ids) if ids else '(nenhum)'}")
         for ev in group:
             ts = datetime.fromtimestamp(int(ev["clock"])).strftime("%H:%M:%S")
-            print(
-                f"    - eventid={ev['eventid']} | triggerid={ev['objectid']} "
-                f"| hora={ts} | {ev.get('name', '')}"
-            )
+            print(f"  [{label:7}] eventid={ev['eventid']} triggerid={ev['objectid']} {ts} {ev.get('name', '')}")
 
     ref_start = started_at_utc or datetime.fromtimestamp(time_from, tz=timezone.utc)
     if missing_problem or missing_ok:
@@ -306,153 +379,80 @@ def audit_generated_events(
         if missing_ok:
             detalhes.append(f"sem OK: {', '.join(missing_ok)}")
         err_msg = "Auditoria de eventos Zabbix incompleta (" + " | ".join(detalhes) + ")"
-        report_path = export_e2e_report(
-            ref_start, trigger_ids, problems, recoveries, status="FAIL", error_message=err_msg
-        )
-        print(f"[RELATÓRIO] Histórico salvo em: {report_path}")
+        report_path = export_e2e_report(ref_start, trigger_ids, problems, recoveries, "FAIL", err_msg)
+        print(f"[RELATÓRIO] {report_path}")
         raise RuntimeError(err_msg)
 
-    report_path = export_e2e_report(
-        ref_start, trigger_ids, problems, recoveries, status="PASS"
-    )
-    print(
-        "[OK] Auditoria de eventos validada: PROBLEM e OK confirmados para "
-        + ", ".join(sorted(expected))
-    )
-    print(f"[RELATÓRIO] Histórico JSON salvo em: {report_path} (e {REPORT_DIR / 'e2e_latest.json'})")
+    report_path = export_e2e_report(ref_start, trigger_ids, problems, recoveries, "PASS")
+    print(f"[RELATÓRIO] {report_path} (e {REPORT_DIR / 'e2e_latest.json'})")
     return report_path
+
+
+# ============================================================
+# EXECUÇÃO
+# ============================================================
+def selecionar_cenarios(filtro: str = os.getenv("E2E_CENARIOS", "")) -> List[Cenario]:
+    nomes = [n.strip() for n in filtro.split(",") if n.strip()]
+    if not nomes:
+        return CENARIOS
+    desconhecidos = set(nomes) - {c.nome for c in CENARIOS}
+    if desconhecidos:
+        raise ValueError(f"Cenários desconhecidos: {sorted(desconhecidos)}")
+    return [c for c in CENARIOS if c.nome in nomes]
 
 
 def main() -> int:
     started_at_utc = datetime.now(timezone.utc)
     suite_started_at = int(time.time()) - 5
+    cenarios = selecionar_cenarios()
+    print("=" * 72)
+    print(f"SUÍTE E2E — {HOST_NAME} | {TOPIC_BASE}/* via {MQTT_HOST}:{MQTT_PORT} (mTLS)")
+    print(f"Cenários: {', '.join(c.nome for c in cenarios)}")
+    print("=" * 72)
+
+    api = ZabbixClient(f"{ZABBIX_URL}/api_jsonrpc.php", ZABBIX_USER, ZABBIX_PASSWORD)
+    sim: Optional[SimuladorFirmware] = None
+    snap: Optional[Dict[str, Optional[str]]] = None
+    alvo: List[str] = []
     report_written = False
-    print("=" * 72)
-    print(f"SUÍTE DE TESTES RACK CPD — {HOST_NAME} (mTLS {MQTT_PORT} + Zabbix 7.0)")
-    print("=" * 72)
-
-    client = ZabbixClient(ZABBIX_URL, ZABBIX_USER, ZABBIX_PASSWORD, ZABBIX_TOKEN)
-
-    baseline_restored = True
     try:
-        # [1/6] Autenticação
-        client.login()
-        print("[1/6] Autenticação na API do Zabbix: OK")
+        api.login()
+        ids = resolver_triggers(api)
+        alvo = [ids[s] for c in cenarios for s in c.slugs]
+        print(f"[0] Triggers resolvidas pelo nome: {len(ids)} | sob teste: {len(alvo)}")
 
-        # [2/6] Mapeamento de itens
-        items = client.call(
-            "item.get",
-            {
-                "output": ["itemid", "key_", "name"],
-                "host": HOST_NAME,
-            },
-        )
-        by_key = {it["key_"]: it["itemid"] for it in items}
-        required_keys = ["esp32.temp", "esp32.umid", "esp32.porta", "esp32.distancia", "esp32.invasoes"]
-        missing = [k for k in required_keys if k not in by_key]
-        if missing:
-            raise RuntimeError(f"Itens ausentes no host {HOST_NAME}: {missing}")
+        snap = snapshot_retidos()
+        sim = SimuladorFirmware()
+        sim.start()
+        ctx = Contexto(api, sim)
+        preparar(ctx, ids)
+        print("[0] Estado inicial: dispositivo online, tudo normal, todas as triggers OK")
 
-        id_temp = by_key["esp32.temp"]
-        id_umid = by_key["esp32.umid"]
-        id_porta = by_key["esp32.porta"]
-        id_dist = by_key["esp32.distancia"]
-        id_inv = by_key["esp32.invasoes"]
-        print(
-            f"[2/6] Itens mapeados: temp={id_temp}(esp32.temp), umid={id_umid}(esp32.umid), "
-            f"porta={id_porta}(esp32.porta), dist={id_dist}(esp32.distancia), invasoes={id_inv}(esp32.invasoes)"
-        )
+        for n, cenario in enumerate(cenarios, 1):
+            executar(ctx, ids, cenario, n, len(cenarios))
 
-        # Garante estado inicial limpo antes de iniciar os cenários
-        publish_mqtt(BASELINE_PAYLOAD, retain=True)
-        wait_for_item(client, id_porta, lambda v: str(v).strip() == "FECHADA", "baseline porta=FECHADA")
-        wait_for_item(client, id_inv, lambda v: int(float(v)) == 0, "baseline invasoes=0")
-
-        # [3/6] Cenário 1: Temperatura Crítica -> Trigger 25232 PROBLEM
-        baseline_restored = False
-        payload_temp = {**BASELINE_PAYLOAD, "temp_c": TEST_HIGH_TEMP, "estado": "ALERTA_TEMP"}
-        publish_mqtt(payload_temp, retain=True)
-        val_t = wait_for_item(
-            client, id_temp, lambda v: abs(float(v) - TEST_HIGH_TEMP) < 0.2, f"esp32.temp≈{TEST_HIGH_TEMP}"
-        )
-        wait_for_trigger(client, TRIGGER_TEMP_ID, "1", "Temperatura Crítica")
-        print(f"[3/6] Temperatura crítica ({val_t}°C) + Trigger {TRIGGER_TEMP_ID} -> PROBLEM: OK")
-
-        # [4/6] Cenário 2: Porta Aberta -> Trigger 25235 PROBLEM + Recuperação Trigger 25232 OK
-        payload_porta = {**BASELINE_PAYLOAD, "porta": "ABERTA", "estado": "PORTA_ABERTA"}
-        publish_mqtt(payload_porta, retain=True)
-        val_p = wait_for_item(client, id_porta, lambda v: str(v).strip() == "ABERTA", "esp32.porta=ABERTA")
-        wait_for_trigger(client, TRIGGER_PORTA_ID, "1", "Porta Aberta")
-        wait_for_trigger(client, TRIGGER_TEMP_ID, "0", "Temperatura Crítica (recuperação)")
-        print(
-            f"[4/6] Porta ({val_p}) + Trigger {TRIGGER_PORTA_ID} -> PROBLEM "
-            f"| Trigger {TRIGGER_TEMP_ID} -> OK: OK"
-        )
-
-        # [5/6] Cenário 3: Proximidade + Invasão -> Trigger 25236 PROBLEM
-        payload_inv = {
-            **BASELINE_PAYLOAD,
-            "porta": "ABERTA",
-            "dist_cm": 18.0,
-            "invasoes": 1,
-            "estado": "INVASAO",
-        }
-        publish_mqtt(payload_inv, retain=True)
-        val_d = wait_for_item(client, id_dist, lambda v: abs(float(v) - 18.0) < 0.5, "esp32.distancia≈18.0")
-        val_i = wait_for_item(client, id_inv, lambda v: int(float(v)) == 1, "esp32.invasoes=1")
-        wait_for_trigger(client, TRIGGER_INVASAO_ID, "1", "Invasão Física")
-        print(
-            f"[5/6] Distância ({val_d}cm) + Invasões ({val_i}) + Trigger {TRIGGER_INVASAO_ID} -> PROBLEM: OK"
-        )
-
-        # [6/6] Restauração Baseline -> Recuperação Triggers 25232, 25235 e 25236 para OK
-        publish_mqtt(BASELINE_PAYLOAD, retain=True)
-        baseline_restored = True
-        wait_for_item(client, id_temp, lambda v: abs(float(v) - 23.4) < 0.2, "restore esp32.temp=23.4")
-        wait_for_item(client, id_porta, lambda v: str(v).strip() == "FECHADA", "restore esp32.porta=FECHADA")
-        wait_for_item(client, id_inv, lambda v: int(float(v)) == 0, "restore esp32.invasoes=0")
-        wait_for_trigger(client, TRIGGER_TEMP_ID, "0", "Temperatura Crítica (OK)")
-        wait_for_trigger(client, TRIGGER_PORTA_ID, "0", "Porta Aberta (OK)")
-        wait_for_trigger(client, TRIGGER_INVASAO_ID, "0", "Invasão Física (OK)")
-        print(
-            f"[6/6] Baseline restaurado + Triggers {TRIGGER_TEMP_ID}, {TRIGGER_PORTA_ID}, "
-            f"{TRIGGER_INVASAO_ID} -> OK: OK"
-        )
-
-        print("=" * 72)
-        print("RESULTADO FINAL: TODOS OS 6 ESTÁGIOS APROVADOS COM SUCESSO")
-        audit_generated_events(
-            client,
-            [str(TRIGGER_TEMP_ID), str(TRIGGER_PORTA_ID), str(TRIGGER_INVASAO_ID)],
-            suite_started_at,
-            started_at_utc=started_at_utc,
-        )
+        audit_generated_events(api, alvo, suite_started_at, started_at_utc=started_at_utc)
         report_written = True
         print("=" * 72)
+        print(f"RESULTADO: {len(cenarios)} CENÁRIO(S) APROVADO(S)")
         return 0
-
     except Exception as exc:
         if not report_written:
-            report_path = export_e2e_report(
-                started_at_utc,
-                [str(TRIGGER_TEMP_ID), str(TRIGGER_PORTA_ID), str(TRIGGER_INVASAO_ID)],
-                [],
-                [],
-                status="FAIL",
-                error_message=str(exc),
-            )
-            print(f"[RELATÓRIO] Histórico de falha salvo em: {report_path}", file=sys.stderr)
+            path = export_e2e_report(started_at_utc, alvo, [], [], "FAIL", str(exc))
+            print(f"[RELATÓRIO] Falha registrada em {path}", file=sys.stderr)
         print(f"\n[FALHA NA SUÍTE] {exc}", file=sys.stderr)
         return 1
-
     finally:
-        if not baseline_restored:
+        if sim is not None:
+            sim.parar()
+        if snap is not None:
             try:
-                publish_mqtt(BASELINE_PAYLOAD, retain=True)
-                print("[CLEANUP] Payload baseline retido restaurado no MQTT via finally.", file=sys.stderr)
-            except Exception as cleanup_exc:
-                print(f"[CLEANUP] Falha ao restaurar payload baseline no MQTT: {cleanup_exc}", file=sys.stderr)
+                restaurar_retidos(snap)
+                print("[LIMPEZA] Mensagens retidas anteriores restauradas")
+            except Exception as exc:
+                print(f"[LIMPEZA] Falha ao restaurar retidas: {exc}", file=sys.stderr)
+        api.logout()
+
 
 if __name__ == "__main__":
     sys.exit(main())
-

@@ -1,0 +1,1 @@
+{"estado":"INVASAO SALA","modo":"ARMADO","ts":"2026-11-12T22:03:10","time_source":"NTP","porta":true,"luz":true,"dist_cm":18.4,"ativo":true,"ip":"10.10.0.2","uid":"A1:B2:C3:D4","acessos":3,"invasoes":1,"rearmes":0,"alerta_temp":true,"critico_temp":false,"alerta_umid":false,"critico_umid":false,"taxa_temp_alerta":true,"ambiente":"ALERTA","temp_c":29.3,"umid_pct":51.2}

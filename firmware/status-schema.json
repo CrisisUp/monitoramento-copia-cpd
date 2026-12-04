@@ -2,20 +2,20 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://github.com/CrisisUp/monitoramento-cpd/firmware/status-schema.json",
   "title": "RackMonitor Status",
-  "description": "Schema do payload do tópico rack_monitor_ABCD1234/status",
-  "version": "1.0",
+  "description": "Payload do tópico rack_monitor_ABCD1234/status (retain=true; publicado só quando muda estado, modo ou porta, e ao conectar). Origem: RackMonitor-Elo5 lib/notificador_mqtt/notificador_mqtt.cpp (commit 3a75605); ver ADR-009.",
+  "version": "2.0.0",
   "type": "object",
   "required": [
     "estado",
     "modo",
     "ts",
     "time_source",
-    "nonce",
     "porta",
     "luz",
     "dist_cm",
     "ativo",
     "ip",
+    "uid",
     "acessos",
     "invasoes",
     "rearmes",
@@ -33,11 +33,12 @@
       "type": "string",
       "enum": [
         "NORMAL",
+        "ACESSO RFID",
         "AVISO SALA",
         "APROXIMACAO RACK",
         "EMERGENCIA RACK",
         "INVASAO SALA",
-        "ACESSO RFID"
+        "DESCONHECIDO"
       ]
     },
     "modo": {
@@ -49,39 +50,45 @@
     },
     "ts": {
       "type": "string",
-      "format": "date-time"
+      "description": "Hora local 'YYYY-MM-DDTHH:MM:SS' (sem fuso) ou millis() em texto quando o relógio não tem hora válida.",
+      "pattern": "^(\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}|\\d+)$"
     },
     "time_source": {
       "type": "string",
       "enum": [
         "RTC",
         "NTP",
-        "MILLIS"
+        "MILLIS",
+        "UNKNOWN"
       ]
     },
-    "nonce": {
-      "type": "integer",
-      "minimum": 0
-    },
     "porta": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "true = porta aberta."
     },
     "luz": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "true = luz acesa (LDR)."
     },
     "dist_cm": {
-      "type": "number",
-      "minimum": -1
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0,
+      "description": "Ultrassônico; null sem leitura."
     },
     "ativo": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "Alarme sonoro ativo."
     },
     "ip": {
       "type": "string",
       "format": "ipv4"
     },
     "uid": {
-      "type": "string"
+      "type": "string",
+      "description": "UID do último cartão que desarmou, ou '-'."
     },
     "acessos": {
       "type": "integer",
@@ -119,14 +126,32 @@
       ]
     },
     "temp_c": {
-      "type": "number",
-      "minimum": -50,
-      "maximum": 100
+      "anyOf": [
+        {
+          "const": -999,
+          "description": "Sentinela do firmware: nenhuma leitura válida do DHT22 ainda."
+        },
+        {
+          "type": "number",
+          "minimum": -50,
+          "maximum": 100
+        }
+      ],
+      "description": "Cópia no momento do evento; a medição periódica vem do tópico ambiente."
     },
     "umid_pct": {
-      "type": "number",
-      "minimum": 0,
-      "maximum": 100
+      "anyOf": [
+        {
+          "const": -999,
+          "description": "Sentinela do firmware: nenhuma leitura válida do DHT22 ainda."
+        },
+        {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        }
+      ],
+      "description": "Umidade relativa (%)."
     }
   },
   "additionalProperties": false

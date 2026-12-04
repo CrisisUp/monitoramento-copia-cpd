@@ -1,0 +1,21 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/CrisisUp/monitoramento-cpd/firmware/lwt-schema.json",
+  "title": "RackMonitor LWT",
+  "description": "Payload do tópico rack_monitor_ABCD1234/status/lwt (retain=true; online ao conectar; offline publicado pelo broker na queda). Origem: RackMonitor-Elo5 lib/notificador_mqtt/notificador_mqtt.cpp (commit 3a75605); ver ADR-009.",
+  "version": "2.0.0",
+  "type": "object",
+  "required": [
+    "status"
+  ],
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": [
+        "online",
+        "offline"
+      ]
+    }
+  },
+  "additionalProperties": false
+}

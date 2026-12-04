@@ -1,0 +1,1 @@
+{"ts":"2026-11-12T13:47:17","time_source":"RTC","temp_c":24.1,"umid_pct":40.2,"estado":"OK","alerta_temp":false,"critico_temp":false,"alerta_umid":false,"critico_umid":false,"taxa_temp_alerta":false,"sensor_dht_ok":true,"limiares":{"t_alert":28.0,"t_crit":32.0,"u_alert":65.0,"u_crit":80.0}}

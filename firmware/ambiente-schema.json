@@ -1,0 +1,118 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/CrisisUp/monitoramento-cpd/firmware/ambiente-schema.json",
+  "title": "RackMonitor Ambiente",
+  "description": "Payload do tópico rack_monitor_ABCD1234/ambiente (retain=true; a cada 30 s). Origem: RackMonitor-Elo5 lib/notificador_mqtt/notificador_mqtt.cpp (commit 3a75605); ver ADR-009.",
+  "version": "2.0.0",
+  "type": "object",
+  "required": [
+    "ts",
+    "time_source",
+    "temp_c",
+    "umid_pct",
+    "estado",
+    "alerta_temp",
+    "critico_temp",
+    "alerta_umid",
+    "critico_umid",
+    "taxa_temp_alerta",
+    "sensor_dht_ok",
+    "limiares"
+  ],
+  "properties": {
+    "ts": {
+      "type": "string",
+      "description": "Hora local 'YYYY-MM-DDTHH:MM:SS' (sem fuso) ou millis() em texto quando o relógio não tem hora válida.",
+      "pattern": "^(\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}|\\d+)$"
+    },
+    "time_source": {
+      "type": "string",
+      "enum": [
+        "RTC",
+        "NTP",
+        "MILLIS",
+        "UNKNOWN"
+      ]
+    },
+    "temp_c": {
+      "anyOf": [
+        {
+          "const": -999,
+          "description": "Sentinela do firmware: nenhuma leitura válida do DHT22 ainda."
+        },
+        {
+          "type": "number",
+          "minimum": -50,
+          "maximum": 100
+        }
+      ],
+      "description": "Temperatura (°C)."
+    },
+    "umid_pct": {
+      "anyOf": [
+        {
+          "const": -999,
+          "description": "Sentinela do firmware: nenhuma leitura válida do DHT22 ainda."
+        },
+        {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        }
+      ],
+      "description": "Umidade relativa (%)."
+    },
+    "estado": {
+      "type": "string",
+      "enum": [
+        "OK",
+        "ALERTA",
+        "CRITICO"
+      ]
+    },
+    "alerta_temp": {
+      "type": "boolean"
+    },
+    "critico_temp": {
+      "type": "boolean"
+    },
+    "alerta_umid": {
+      "type": "boolean"
+    },
+    "critico_umid": {
+      "type": "boolean"
+    },
+    "taxa_temp_alerta": {
+      "type": "boolean"
+    },
+    "sensor_dht_ok": {
+      "type": "boolean",
+      "description": "false quando o DHT22 foi perdido."
+    },
+    "limiares": {
+      "type": "object",
+      "required": [
+        "t_alert",
+        "t_crit",
+        "u_alert",
+        "u_crit"
+      ],
+      "properties": {
+        "t_alert": {
+          "type": "number"
+        },
+        "t_crit": {
+          "type": "number"
+        },
+        "u_alert": {
+          "type": "number"
+        },
+        "u_crit": {
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

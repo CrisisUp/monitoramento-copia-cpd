@@ -3,6 +3,8 @@ set -euo pipefail
 
 BASE="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$BASE"
+[ ! -f .env ] || { set -a; . ./.env; set +a; }
+GRAFANA_PORT="${GRAFANA_PORT:-3000}"
 
 echo "============================================================"
 echo "  HEALTH CHECK — monitoramento-cpd"
@@ -27,15 +29,15 @@ else
   echo "❌ FALHOU"
 fi
 
-echo -n "  Grafana (porta 3000): "
-if curl -s -o /dev/null -w "%{http_code}" http://localhost:3000/api/health | grep -q "200"; then
+echo -n "  Grafana (porta ${GRAFANA_PORT}): "
+if curl -s -o /dev/null -w "%{http_code}" http://localhost:${GRAFANA_PORT}/api/health | grep -q "200"; then
   echo "✅ OK"
 else
   echo "❌ FALHOU"
 fi
 
 echo -n "  NOC 3D (noc3d.html): "
-if curl -s -o /dev/null -w "%{http_code}" http://localhost:3000/public/grafana-custom/noc/noc3d.html | grep -q "200"; then
+if curl -s -o /dev/null -w "%{http_code}" http://localhost:${GRAFANA_PORT}/public/grafana-custom/noc/noc3d.html | grep -q "200"; then
   echo "✅ OK"
 else
   echo "❌ FALHOU"

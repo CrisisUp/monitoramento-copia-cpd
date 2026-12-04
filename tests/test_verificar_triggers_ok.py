@@ -90,3 +90,25 @@ def test_trigger_ausente_retorna_um(monkeypatch, capsys):
     assert rc == 1
     assert "[OK]   Trigger 25233" in captured.out
     assert "[FAIL] Trigger 99999: nao encontrada" in captured.out
+
+
+def test_sem_ids_verifica_todas_as_triggers_do_host(monkeypatch, capsys):
+    mod = _load_module()
+    _configure_env(monkeypatch, "")
+    monkeypatch.setenv("ZABBIX_HOST", "esp32-rack-01")
+    pedidos = []
+
+    def fake_rpc(_url, payload, auth=None):
+        if payload["method"] == "user.login":
+            return "fake-token"
+        pedidos.append(payload["params"])
+        return [
+            {"triggerid": "1", "description": "Sem heartbeat", "value": "0"},
+            {"triggerid": "2", "description": "Porta aberta", "value": "1"},
+        ]
+
+    monkeypatch.setattr(mod, "rpc", fake_rpc)
+    assert mod.main() == 1
+    assert pedidos[0]["host"] == "esp32-rack-01" and "triggerids" not in pedidos[0]
+    out = capsys.readouterr().out
+    assert "[OK]   Trigger 1" in out and "[FAIL] Trigger 2" in out

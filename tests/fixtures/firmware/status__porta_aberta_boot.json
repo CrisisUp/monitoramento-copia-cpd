@@ -1,0 +1,1 @@
+{"estado":"AVISO SALA","modo":"ARMADO","ts":"48213","time_source":"MILLIS","porta":true,"luz":false,"dist_cm":null,"ativo":false,"ip":"10.10.0.2","uid":"-","acessos":0,"invasoes":0,"rearmes":0,"alerta_temp":false,"critico_temp":false,"alerta_umid":false,"critico_umid":false,"taxa_temp_alerta":false,"ambiente":"OK","temp_c":-999.0,"umid_pct":-999.0}

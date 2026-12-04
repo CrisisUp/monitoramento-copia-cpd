@@ -8,6 +8,22 @@ quebre este contrato deve ser **versionada** e documentada aqui.
 **Versão do firmware:** 8.3
 **Data:** 2026-11-12
 
+> ⚠️ **Atualização 2026-12-02 (ADR-009):** o contrato **vigente** é o que o
+> código do firmware efetivamente publica (RackMonitor-Elo5, commit `3a75605`),
+> descrito por `firmware/{status,ambiente,heartbeat,lwt}-schema.json` e pelas
+> fixtures em `tests/fixtures/firmware/`. Diferenças em relação a este documento:
+>
+> - **não há `nonce`** em `status` nem em `heartbeat`;
+> - `status` é publicado **só quando muda** `estado`, `modo` ou `porta` (e ao
+>   conectar), não a cada 30 s; a temperatura periódica vem de `ambiente`;
+> - `dist_cm` pode ser `null`; `temp_c`/`umid_pct` valem `-999.0` antes da
+>   primeira leitura; `ts` pode ser `millis()` em texto (`time_source=MILLIS`);
+> - o broker usado pelo firmware é `broker.emqx.io:1883` (público, sem TLS).
+>
+> A seção "Passo 3" abaixo contém uma cópia **obsoleta** do schema; a fonte é
+> o arquivo em `firmware/`. Se o código da v8.3 descrita aqui for localizado, o
+> contrato será revisto (ver ADR-009, questão 3).
+
 ---
 
 ## 🏗️ Arquitetura do fluxo

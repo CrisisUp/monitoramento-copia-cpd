@@ -7,13 +7,15 @@ services:
   # ---------------------------------------------------------------
   # Broker MQTT local (1883 interno/legado + 8883 mTLS + 9001 WS)
   # ---------------------------------------------------------------
+  
   mosquitto:
     image: eclipse-mosquitto:2.0
     container_name: cpd-mosquitto
     restart: unless-stopped
     ports:
       - "1883:1883"
-      - "8883:8883"
+      # Porta no host configurável (ex.: 8884 se a 8883 já estiver em uso)
+      - "${MQTT_HOST_PORT:-8883}:8883"
       - "9001:9001"
     volumes:
       - ./mosquitto/config:/mosquitto/config:ro
@@ -29,6 +31,7 @@ services:
       timeout: 5s
       retries: 5
       start_period: 10s
+
 
   # ---------------------------------------------------------------
   # Banco de dados do Zabbix
@@ -56,10 +59,7 @@ services:
   # Zabbix Server
   # ---------------------------------------------------------------
   zabbix-server:
-    build:
-      context: ./zabbix-server-custom
-      dockerfile: Dockerfile
-    image: cpd-zabbix-server:custom
+    image: zabbix/zabbix-server-pgsql:alpine-7.0-latest
     container_name: cpd-zabbix-server
     restart: unless-stopped
     environment:
@@ -67,16 +67,10 @@ services:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
-    volumes:
-      - ./certs/ca.crt:/etc/zabbix/certs/ca.crt:ro
-      - ./certs/zabbix-client.crt:/etc/zabbix/certs/zabbix-client.crt:ro
-      - ./certs/zabbix-client.key:/etc/zabbix/certs/zabbix-client.key:ro
     ports:
       - "10051:10051"
     depends_on:
       postgres:
-        condition: service_healthy
-      mosquitto:
         condition: service_healthy
     networks:
       - cpd-net
@@ -86,6 +80,31 @@ services:
       timeout: 5s
       retries: 5
       start_period: 15s
+
+  # ---------------------------------------------------------------
+  # Zabbix Agent 2 — assina os tópicos MQTT do ESP32 (ADR-009, D3)
+  # ---------------------------------------------------------------
+  zabbix-agent2:
+    image: zabbix/zabbix-agent2:alpine-7.0-latest
+    container_name: cpd-zabbix-agent2
+    restart: unless-stopped
+    environment:
+      # Hosts do Zabbix cujos itens ativos este agent coleta
+      ZBX_HOSTNAME: ${ZBX_AGENT_HOSTS:-esp32-rack-01}
+      ZBX_SERVER_HOST: zabbix-server
+      ZBX_PASSIVE_ALLOW: "false"
+    volumes:
+      - ./zabbix/agent2/mqtt-cpd.conf:/etc/zabbix/zabbix_agent2.d/plugins.d/mqtt-cpd.conf:ro
+      - ./certs/ca.crt:/etc/zabbix/certs/ca.crt:ro
+      - ./certs/zabbix-client.crt:/etc/zabbix/certs/zabbix-client.crt:ro
+      - ./certs/zabbix-client.key:/etc/zabbix/certs/zabbix-client.key:ro
+    depends_on:
+      zabbix-server:
+        condition: service_healthy
+      mosquitto:
+        condition: service_healthy
+    networks:
+      - cpd-net
 
   # ---------------------------------------------------------------
   # Zabbix Web — interface + API
@@ -124,7 +143,7 @@ services:
       GF_INSTALL_PLUGINS: "alexanderzobnin-zabbix-app,marcusolsson-dynamictext-panel"
       GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS: "alexanderzobnin-zabbix-app,marcusolsson-dynamictext-panel"
     ports:
-      - "3000:3000"
+      - "${GRAFANA_PORT:-3000}:3000"
     volumes:
       - grafana_data:/var/lib/grafana
       - ./grafana/provisioning:/etc/grafana/provisioning:ro

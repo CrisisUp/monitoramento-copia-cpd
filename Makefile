@@ -18,9 +18,11 @@ MQTT_CONTAINER  ?= cpd-mosquitto
 ZABBIX_CONTAINER?= zabbix-server
 MQTT_HOST       ?= localhost
 MQTT_PORT       ?= 8883
-MQTT_TOPIC      ?= elo5/esp32-rack-01/status
+MQTT_TOPIC_BASE ?= publico/rack_monitor_ABCD1234
 
-GRAFANA_URL     ?= http://localhost:3000
+ZABBIX_URL      ?= http://localhost:8080
+GRAFANA_PORT    ?= $(or $(shell sed -n 's/^GRAFANA_PORT=\([0-9]*\).*/\1/p' .env 2>/dev/null),3000)
+GRAFANA_URL     ?= http://localhost:$(GRAFANA_PORT)
 NOC3D_URL       ?= http://localhost:8088/noc3d.html
 DASHBOARD_URL   ?= http://localhost:8088
 
@@ -32,7 +34,7 @@ define LOAD_DOTENV
 [ ! -f .env ] || { set -a; . ./.env; set +a; }
 endef
 
-.PHONY: help check-env setup setup-triggers sync-triggers up down restart reset test-e2e e2e-image \
+.PHONY: help check-env certs setup setup-triggers sync-triggers up down restart reset test-e2e e2e-image \
         ps logs logs-z health backup \
         test-rack ci report-last mqtt-restore mqtt-status \
         noc3d dashboard zabbix grafana shell shell-mqtt lint clean
@@ -57,16 +59,20 @@ check-env: ## Valida presença de Docker, Python e arquivo .env
 
 
 ##@ Ciclo de Vida da Stack
-setup: check-env ## Primeira vez: valida .env, sobe stack e sincroniza triggers IaC
+certs: ## Gera a PKI de desenvolvimento do mTLS em certs/ (idempotente; FORCAR=1 regenera)
+	docker run --rm -v "$(CURDIR):/w" -w /w alpine:3.20 sh -c \
+		'apk add -q --no-cache openssl >/dev/null && sh scripts/gerar_certs.sh $(if $(FORCAR),--forcar) certs'
+
+setup: check-env certs ## Primeira vez: valida .env, gera certs, sobe stack e sincroniza triggers IaC
 	$(COMPOSE) up -d --build
 	$(MAKE) sync-triggers
 	@echo "✅ Setup inicial concluído."
 
-sync-triggers: setup-triggers ## Sincroniza macro {$TEMP.CRITICO} e triggers (25232, 25235, 25236) no Zabbix
+sync-triggers: setup-triggers ## Alias de setup-triggers
 
-setup-triggers: check-env lint ## Executa script idempotente de criação/atualização das triggers no Zabbix
+setup-triggers: check-env ## Provisiona host, itens MQTT, macros e triggers no Zabbix (configurar_zabbix.py, idempotente)
 	$(LOAD_DOTENV)
-	$(PYTHON) scripts/criar_triggers_rack.py
+	$(PYTHON) configurar_zabbix.py
 
 up: check-env ## Sobe todos os containers em background
 	$(COMPOSE) up -d
@@ -105,38 +111,27 @@ backup: check-env ## Gera backup comprimido dos volumes/bancos e dashboards
 
 
 ##@ Telemetria MQTT mTLS & Testes Ponta a Ponta
-test-rack: sync-triggers ## Sincroniza triggers e executa suíte E2E (Mosquitto mTLS 8883 + Zabbix 7.0)
-	$(LOAD_DOTENV)
-	MQTT_CONTAINER="$(MQTT_CONTAINER)" \
-	MQTT_HOST="$(MQTT_HOST)" \
-	MQTT_PORT="$(MQTT_PORT)" \
-	MQTT_TOPIC="$(MQTT_TOPIC)" \
-	$(PYTHON) scripts/suite_testes_rack.py
+test-rack: sync-triggers test-e2e ## Provisiona o Zabbix e executa a suíte E2E (fixtures do firmware → mTLS → agent 2 → triggers)
 
 ci: lint test-rack ## Pipeline completo: validação estática (lint) + sincronização IaC + suíte E2E
 
 report-last: ## Exibe formatado no terminal o último relatório JSON em reports/e2e_latest.json
 	@$(PYTHON) scripts/report_last.py
 
-mqtt-restore: check-env ## Restaura payload baseline (23.4°C, porta fechada, 0 invasões) no tópico retido
-	$(LOAD_DOTENV)
-	$(COMPOSE) exec -T $(MQTT_CONTAINER) mosquitto_pub \
-		-h localhost -p $(MQTT_PORT) \
-		--cafile /mosquitto/certs/ca.crt \
-		--cert /mosquitto/certs/client.crt \
-		--key /mosquitto/certs/client.key \
-		-t "$(MQTT_TOPIC)" -r \
-		-m '{"device":"esp32-rack-01","temp":23.4,"umid":48.0,"porta":"FECHADA","distancia":120,"invasoes":0}'
-	@echo "✅ Payload baseline restaurado em $(MQTT_TOPIC)."
+MQTT_TLS = -h localhost -p $(MQTT_PORT) --cafile /mosquitto/certs/ca.crt \
+	--cert /mosquitto/certs/client.crt --key /mosquitto/certs/client.key
 
-mqtt-status: check-env ## Lê a última mensagem retida no tópico do rack via mTLS (timeout 5s)
-	$(LOAD_DOTENV)
-	$(COMPOSE) exec -T $(MQTT_CONTAINER) mosquitto_sub \
-		-h localhost -p $(MQTT_PORT) \
-		--cafile /mosquitto/certs/ca.crt \
-		--cert /mosquitto/certs/client.crt \
-		--key /mosquitto/certs/client.key \
-		-t "$(MQTT_TOPIC)" -C 1 -W 5
+mqtt-restore: ## Republica status e ambiente normais do firmware (fixtures) nos tópicos retidos
+	docker exec -i $(MQTT_CONTAINER) mosquitto_pub $(MQTT_TLS) -r -s \
+		-t "$(MQTT_TOPIC_BASE)/status" < tests/fixtures/firmware/status__normal.json
+	docker exec -i $(MQTT_CONTAINER) mosquitto_pub $(MQTT_TLS) -r -s \
+		-t "$(MQTT_TOPIC_BASE)/ambiente" < tests/fixtures/firmware/ambiente__normal.json
+	@echo "✅ Status e ambiente normais republicados em $(MQTT_TOPIC_BASE)/."
+
+mqtt-status: ## Mostra as mensagens retidas do rack (status, ambiente, lwt) via mTLS
+	docker exec $(MQTT_CONTAINER) mosquitto_sub $(MQTT_TLS) -v --retained-only -W 3 \
+		-t "$(MQTT_TOPIC_BASE)/status" -t "$(MQTT_TOPIC_BASE)/ambiente" \
+		-t "$(MQTT_TOPIC_BASE)/status/lwt" || true
 
 ##@ Acesso Rápido & Manutenção
 noc3d: ## Abre o NOC 3D no navegador padrão
@@ -148,7 +143,7 @@ dashboard: ## Abre o dashboard 2D no navegador padrão
 zabbix: ## Abre o frontend do Zabbix (porta 8080)
 	@$(OPEN_CMD) "$(ZABBIX_URL)"
 
-grafana: ## Abre o frontend do Grafana (porta 3000)
+grafana: ## Abre o frontend do Grafana (porta GRAFANA_PORT, padrão 3000)
 	@$(OPEN_CMD) "$(GRAFANA_URL)"
 
 shell: ## Entra no shell interativo do container zabbix-server
@@ -183,65 +178,10 @@ test-e2e: check-env ## Executa a suíte E2E do rack via Docker com --env-file .e
 export ZABBIX_URL ?= http://localhost:8080/api_jsonrpc.php
 export ZABBIX_USER ?= Admin
 export ZABBIX_PASS ?= zabbix
-export ZABBIX_TRIGGERS ?= 25233 25232 25231
+# Vazio = todas as triggers do host ZABBIX_HOST; ou uma lista de IDs.
+export ZABBIX_TRIGGERS ?=
 
 .PHONY: zabbix-triggers-ok
 
-zabbix-triggers-ok:
-	@$(PYTHON) - <<'PY'
-	import json, os, sys, urllib.request
-
-	url = os.environ["ZABBIX_URL"]
-	user = os.environ["ZABBIX_USER"]
-	password = os.environ["ZABBIX_PASS"]
-	trigger_ids = [t.strip() for t in os.environ["ZABBIX_TRIGGERS"].replace(",", " ").split() if t.strip()]
-
-	def rpc(payload, auth=None):
-		headers = {"Content-Type": "application/json-rpc"}
-		if auth:
-			headers["Authorization"] = f"Bearer {auth}"
-		req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
-		with urllib.request.urlopen(req, timeout=10) as resp:
-			data = json.loads(resp.read().decode("utf-8"))
-		if "error" in data:
-			err = data["error"]
-			raise RuntimeError(f"Zabbix RPC error: {err}")
-		return data["result"]
-
-	token = rpc({
-		"jsonrpc": "2.0",
-		"method": "user.login",
-		"params": {"username": user, "password": password},
-		"id": 1,
-	})
-
-	triggers = rpc({
-		"jsonrpc": "2.0",
-		"method": "trigger.get",
-		"params": {
-			"output": ["triggerid", "description", "value"],
-			"triggerids": trigger_ids,
-			"sortfield": "triggerid",
-		},
-		"id": 2,
-	}, auth=token)
-
-	by_id = {str(item["triggerid"]): item for item in triggers}
-	failed = False
-
-	for tid in trigger_ids:
-		item = by_id.get(tid)
-		if not item:
-			print(f"[FAIL] Trigger {tid}: nao encontrada")
-			failed = True
-			continue
-		val = str(item.get("value"))
-		desc = item.get("description", "")
-		if val == "0":
-			print(f"[OK]   Trigger {tid} ({desc}): value=0 (OK)")
-		else:
-			print(f"[FAIL] Trigger {tid} ({desc}): value={val} (nao esta em OK)")
-			failed = True
-
-	sys.exit(1 if failed else 0)
-	PY
+zabbix-triggers-ok: ## Verifica via API se todas as triggers do rack estão em OK
+	@$(PYTHON) scripts/verificar_triggers_ok.py
