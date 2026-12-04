@@ -128,22 +128,24 @@ logs-z: ## Logs do zabbix-server em tempo real
 	$(COMPOSE) logs -f --tail=100 $(ZABBIX_SERVICE)
 
 health: ## Broker mTLS, ponte, Zabbix, Grafana e NOC 3D (sai com erro se algo falhar)
-	@falhas=0
-	ok() { echo "  ✅ $$1"; }
-	falha() { echo "  ❌ $$1"; falhas=$$((falhas + 1)); }
-	$(COMPOSE) ps --format 'table {{.Service}}\t{{.Status}}'
-	echo ""
-	ponte=$$(docker exec $(MQTT_CONTAINER) mosquitto_sub $(MQTT_TLS) -C 1 -W 3 \
-		-t '$$SYS/broker/connection/cpd-ponte-emqx/state' 2>/dev/null || true)
-	case "$$ponte" in
-	  1) ok "Broker mTLS e ponte com broker.emqx.io conectada" ;;
-	  0) falha "Ponte com broker.emqx.io desconectada (broker mTLS ok)" ;;
-	  *) falha "Broker mTLS sem resposta (container $(MQTT_CONTAINER), certs/client.*)" ;;
-	esac
-	curl -fsS "$(ZABBIX_URL)" >/dev/null && ok "Zabbix ($(ZABBIX_URL))" || falha "Zabbix ($(ZABBIX_URL))"
-	curl -fsS "$(GRAFANA_URL)/api/health" >/dev/null && ok "Grafana ($(GRAFANA_URL))" || falha "Grafana ($(GRAFANA_URL))"
-	curl -fsS "$(NOC3D_URL)" >/dev/null && ok "NOC 3D (página)" || falha "NOC 3D ($(NOC3D_URL))"
-	[ "$$falhas" -eq 0 ] || { echo "❌ $$falhas verificação(ões) falharam"; exit 1; }
+	@{ \
+		falhas=0; \
+		ok() { echo "  ✅ $$1"; }; \
+		falha() { echo "  ❌ $$1"; falhas=$$((falhas + 1)); }; \
+		$(COMPOSE) ps --format 'table {{.Service}}	{{.Status}}'; \
+		echo ""; \
+		ponte=$$(docker exec $(MQTT_CONTAINER) mosquitto_sub $(MQTT_TLS) -C 1 -W 3 \
+			-t '$$SYS/broker/connection/cpd-ponte-emqx/state' 2>/dev/null || true); \
+		case "$$ponte" in \
+			1) ok "Broker mTLS e ponte com broker.emqx.io conectada" ;; \
+			0) falha "Ponte com broker.emqx.io desconectada (broker mTLS ok)" ;; \
+			*) falha "Broker mTLS sem resposta (container $(MQTT_CONTAINER), certs/client.*)" ;; \
+		esac; \
+		curl -fsS "$(ZABBIX_URL)" >/dev/null && ok "Zabbix ($(ZABBIX_URL))" || falha "Zabbix ($(ZABBIX_URL))"; \
+		curl -fsS "$(GRAFANA_URL)/api/health" >/dev/null && ok "Grafana ($(GRAFANA_URL))" || falha "Grafana ($(GRAFANA_URL))"; \
+		curl -fsS "$(NOC3D_URL)" >/dev/null && ok "NOC 3D (página)" || falha "NOC 3D ($(NOC3D_URL))"; \
+		[ "$$falhas" -eq 0 ] || { echo "❌ $$falhas verificação(ões) falharam"; exit 1; }; \
+	}
 
 diagnostico: ## Diagnóstico detalhado (CHECKS="zabbix mqtt" restringe; padrão: tudo)
 	@$(LOAD_DOTENV)
