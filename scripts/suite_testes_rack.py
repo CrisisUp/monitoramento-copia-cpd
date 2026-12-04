@@ -306,6 +306,32 @@ def executar(ctx: Contexto, ids: Dict[str, str], cenario: Cenario, n: int, total
 # ============================================================
 # RELATÓRIO
 # ============================================================
+def _ordem(ev: dict) -> tuple[int, int]:
+    return int(ev["clock"]), int(ev["eventid"])
+
+
+def parear_eventos(tid: str, problems: list[dict], recoveries: list[dict]) -> tuple[Optional[dict], Optional[dict]]:
+    """Primeiro PROBLEM da trigger e o OK que o resolveu.
+
+    Usa o vínculo do próprio Zabbix (r_eventid do PROBLEM = eventid do OK). Sem ele,
+    o primeiro OK posterior ao PROBLEM. Uma trigger pode disparar mais de uma vez na
+    janela (ex.: /ambiente ao parar o simulador no fim); pegar o último PROBLEM e o
+    último OK, sem parear, dava tempos de recuperação negativos.
+    """
+    probs = sorted((e for e in problems if str(e["objectid"]) == tid), key=_ordem)
+    oks = sorted((e for e in recoveries if str(e["objectid"]) == tid), key=_ordem)
+    ok_por_id = {str(e["eventid"]): e for e in oks}
+    for p in probs:
+        r = str(p.get("r_eventid") or "0")
+        if r != "0" and r in ok_por_id:
+            return p, ok_por_id[r]
+        if "r_eventid" not in p:
+            posterior = next((o for o in oks if _ordem(o) > _ordem(p)), None)
+            if posterior:
+                return p, posterior
+    return (probs[0] if probs else None), None
+
+
 def export_e2e_report(
     started_at_utc: datetime,
     trigger_ids: list[str],
@@ -317,16 +343,12 @@ def export_e2e_report(
     finished_at_utc = datetime.now(timezone.utc)
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
 
-    prob_by_tid = {str(ev["objectid"]): ev for ev in problems}
-    ok_by_tid = {str(ev["objectid"]): ev for ev in recoveries}
-
     def _iso(clock: Optional[int]) -> Optional[str]:
         return datetime.fromtimestamp(clock, tz=timezone.utc).isoformat() if clock is not None else None
 
     triggers_summary = []
     for tid in [str(t) for t in trigger_ids]:
-        ev_p = prob_by_tid.get(tid)
-        ev_o = ok_by_tid.get(tid)
+        ev_p, ev_o = parear_eventos(tid, problems, recoveries)
         p_clock = int(ev_p["clock"]) if ev_p else None
         o_clock = int(ev_o["clock"]) if ev_o else None
         triggers_summary.append({
@@ -375,14 +397,15 @@ def audit_generated_events(
     deadline = time.monotonic() + wait_timeout
     while True:
         events = rpc_client.call("event.get", {
-            "output": ["eventid", "objectid", "clock", "ns", "value", "name"],
+            "output": ["eventid", "objectid", "clock", "ns", "value", "name", "r_eventid"],
             "source": 0, "object": 0, "objectids": trigger_ids, "time_from": time_from,
             "sortfield": ["clock", "eventid"], "sortorder": "ASC",
         }) or []
         problems = [ev for ev in events if str(ev.get("value")) == "1"]
         recoveries = [ev for ev in events if str(ev.get("value")) == "0"]
-        missing_problem = sorted(expected - {str(ev.get("objectid")) for ev in problems})
-        missing_ok = sorted(expected - {str(ev.get("objectid")) for ev in recoveries})
+        pares = {tid: parear_eventos(tid, problems, recoveries) for tid in expected}
+        missing_problem = sorted(t for t, (p, _) in pares.items() if p is None)
+        missing_ok = sorted(t for t, (p, o) in pares.items() if p is not None and o is None)
         if (not missing_problem and not missing_ok) or time.monotonic() >= deadline:
             break
         time.sleep(0.5)

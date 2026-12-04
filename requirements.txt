@@ -1,0 +1,4 @@
+# Dependências para rodar os scripts no host (configurar_zabbix.py, diagnóstico,
+# verificação de triggers). Instalação: python -m pip install -r requirements.txt
+python-dotenv==1.2.4
+requests==2.34.2

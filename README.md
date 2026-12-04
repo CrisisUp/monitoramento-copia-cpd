@@ -4,23 +4,23 @@
 
 
 > 📖 **História e Evolução Arquitetural:** Leia [docs/JORNADA.md](docs/JORNADA.md) para acompanhar a narrativa completa de como o projeto evoluiu de um único ESP32 na bancada até a observabilidade crítica com mTLS, IaC, CI/CD, Trigger Dependencies e SLA de 99.9%.
-Stack de monitoramento, seguranca fisica e observabilidade para o CPD, integrada via ponte MQTT mTLS (:8883) a arquitetura distribuida do Elo5System2 (elo5-mosquitto nos topicos elo5/esp32-porta-01/status e elo5/esp32-rack-01/status).
+Stack de monitoramento, segurança física e observabilidade do rack do CPD: o firmware do ESP32 publica no broker público, uma ponte traz os tópicos para o broker local (só mTLS) e o Zabbix 7.0 os coleta, alarma e alimenta o Grafana e o NOC 3D.
 
 ## Arquitetura e Fluxo de Dados
 
-- Nos ESP32 (esp32-porta-01 / esp32-rack-01) + ESP-NOW -> elo5-mosquitto (MQTT mTLS :8883)
-- elo5-mosquitto -> cpd-mosquitto via Bridge mTLS (mosquitto/config/conf.d/bridge.conf) na rede elo5system2_elo5-net
-- broker.emqx.io -> ponte -> cpd-mosquitto (mTLS) -> Zabbix agent 2 (`mqtt.get`, assinatura) -> Zabbix Server & Web 7.0 (itens dependentes JSONPath) — ver ADR-009
-- Zabbix / Mosquitto -> Grafana + Prometheus + Exporters
+- ESP32 do rack (firmware RackMonitor) → `broker.emqx.io`, tópicos `rack_monitor_ABCD1234/{status,ambiente,heartbeat,status/lwt}` (contrato: ADR-009)
+- `broker.emqx.io` → ponte (`mosquitto/config/conf.d/ponte-emqx.conf`) → `cpd-mosquitto` em `publico/rack_monitor_ABCD1234/...`, que só aceita mTLS com ACL por identidade (ADR-011)
+- `cpd-mosquitto` → Zabbix agent 2 (`mqtt.get`, assinatura) → Zabbix Server 7.0: itens dependentes JSONPath, dado velho e causa raiz (ADR-010)
+- Zabbix → Grafana (dashboards e NOC 3D, ADR-012); Prometheus + exporters para a observabilidade da própria stack
 
 ## Comandos Principais
 
-    cd ~/Desktop/monitoramento-cpd
-    docker compose up -d mosquitto
-    source .venv/bin/activate
-    python configurar_zabbix.py
-    python diag_zabbix.py
-    pytest -v
+O `Makefile` é o ponto de entrada da operação (`make help` lista tudo). No Windows, use o Git Bash com `make` (`choco install make`).
+
+    python -m pip install -r requirements.txt   # requests e python-dotenv para os scripts
+    make setup     # primeira vez: certificados, stack (espera ficar saudável) e Zabbix provisionado
+    make health    # broker mTLS, ponte, Zabbix, Grafana e NOC 3D
+    make help
 
 ### Testes unitários (Python + JS)
 
@@ -33,11 +33,15 @@ O CI (`.github/workflows/lint.yml`) roda os mesmos passos: `make lint`, `pytest`
 ### Automação de Triggers e Testes E2E (`Makefile`)
 
 - `make setup-triggers` — Executa `configurar_zabbix.py`, o único dono da configuração do Zabbix (ADR-009): host `esp32-rack-01`, itens `mqtt.get` do agent 2, macros e triggers. É idempotente e remove o que estiver fora do contrato.
-- `make test-rack` — Executa `scripts/suite_testes_rack.py` testando ingestão MQTT via mTLS (`8883`) e transições `PROBLEM` / `OK` no Zabbix `7.0`.
-- `make mqtt-restore` — Restaura o payload baseline (`23.4°C`, `FECHADA`, `NORMAL`, `dist_cm: 85.0`, `invasoes: 0`) com flag retained (`-r`) no tópico `elo5/esp32-rack-01/status`.
-- `make mqtt-status` — Consulta a última mensagem retida no tópico do rack via mTLS (`8883`).
-- `make ci` — Pipeline completo: validação estática (`make lint`), sincronização IaC (`make sync-triggers`) e suíte E2E (`make test-rack`).
-- `make report-last` — Exibe formatado no terminal o último relatório JSON de auditoria E2E (`reports/e2e_latest.json`).
+- `make test-rack` — Provisiona o Zabbix e roda a suíte E2E (`make test-e2e` roda só a suíte).
+- `make mqtt-restore` — Republica como retidos o `status` e o `ambiente` normais do firmware (`tests/fixtures/firmware/`) em `publico/rack_monitor_ABCD1234/`.
+- `make mqtt-status` — Mostra as mensagens retidas do rack (`status`, `ambiente`, `status/lwt`) via mTLS.
+- `make health` / `make diagnostico` — Verificação rápida (sai com erro se algo falhar) e diagnóstico detalhado (problemas ativos, itens com erro ou sem dado, triggers, macros; `CHECKS="zabbix mqtt"` restringe).
+- `make zabbix-triggers-ok` — Confere se todas as triggers do rack estão em OK.
+- `make backup` — Dump do PostgreSQL (Zabbix) e cópia do banco do Grafana em `backups/`.
+- `make reset` — **Apaga todos os dados** (volumes) depois de pedir confirmação; `make setup` recomeça.
+- `make ci` — Pipeline completo: `make lint` + `make test-rack`.
+- `make report-last` — Exibe o último relatório E2E (`reports/e2e_latest.json`).
 
 #### Relatórios de Auditoria E2E (`reports/`)
 
@@ -45,6 +49,8 @@ Ao final de cada execução de `make test-rack` ou `make ci` (tanto em `PASS` qu
 
 - `reports/e2e_YYYYMMDD_HHMMSS.json` — histórico datado com status, duração, timestamps UTC, `eventid`s (`PROBLEM` e `OK`) e tempo de recuperação.
 - `reports/e2e_latest.json` — cópia sempre atualizada da última rodada (`schema_version: "1.0"`).
+
+Os IDs variam por instalação. Para cada trigger, o relatório pareia o primeiro PROBLEM com o OK que o resolveu (`r_eventid` do Zabbix), mesmo que a trigger dispare de novo na janela.
 
 ```json
 {
@@ -58,8 +64,8 @@ Ao final de cada execução de `make test-rack` ou `make ci` (tanto em `PASS` qu
   "summary": { "total_triggers": 3, "passed": 3, "failed": 0 },
   "triggers": [
     {
-      "triggerid": "25232",
-      "name": "Temperatura Crítica no Rack",
+      "triggerid": "25239",
+      "name": "[esp32-rack-01] Temperatura crítica acima de 32°C",
       "problem_eventid": "4182",
       "problem_timestamp_utc": "2026-11-26T12:22:03.000000+00:00",
       "ok_eventid": "4183",
@@ -120,7 +126,7 @@ Para inspecionar o broker com uma ferramenta externa, use `certs/ca.crt` com `ce
 
 A suíte `scripts/suite_testes_rack.py` publica os **payloads reais do firmware** (`tests/fixtures/firmware/`) nos tópicos reais do broker local via mTLS e confere, cenário a cenário (`invasao`, `porta`, `clima`, `sensor`, `lwt`, `ambiente`, `heartbeat`), os itens e a transição `PROBLEM` -> `OK` das triggers, localizadas pelo nome a partir de `configurar_zabbix.py`. Enquanto roda, simula o `/ambiente` e o `/heartbeat` periódicos do firmware e, no fim, restaura as mensagens retidas anteriores. Relatório em `reports/e2e_latest.json`. **Injeta dados no host real: use em ambiente de teste.**
 
-- **Gerar a PKI de desenvolvimento:** `make certs` cria `certs/` (CA, `server`, `zabbix-client` e `client`) num container, sem precisar de openssl local; é idempotente e `make certs FORCAR=1` regenera tudo. O `make setup` já chama esse alvo.
+- **Gerar a PKI de desenvolvimento:** `make certs` cria `certs/` (CA, `server`, `zabbix-client`, `client` e `exporter`) num container, sem precisar de openssl local; é idempotente e `make certs FORCAR=1` regenera tudo. O `make setup` já chama esse alvo.
 - **Certificados mTLS:** `MQTT_CA_FILE=/app/certs/ca.crt`, `MQTT_CERT_FILE=/app/certs/client.crt` e `MQTT_KEY_FILE=/app/certs/client.key` via `.env`.
 - **Cenários:** `E2E_CENARIOS=invasao,porta` roda só os escolhidos (vazio = todos, ~10 min por causa das janelas reais das triggers).
 
@@ -138,16 +144,8 @@ Variáveis opcionais (`.env` ou ambiente): `E2E_DOCKER_NETWORK` (padrão `monito
 
 ### Auditoria de triggers Zabbix (`make zabbix-triggers-ok`)
 
-Verifica via API JSON-RPC se todas as triggers do host `esp32-rack-01` estão em **OK** (`value=0`); `ZABBIX_TRIGGERS="id1 id2"` restringe a lista:
+Verifica via API se todas as triggers do host `esp32-rack-01` estão em **OK** (`value=0`) e sai com erro se alguma não estiver; `ZABBIX_TRIGGERS="id1 id2"` restringe a lista. Usa `ZABBIX_URL`, `ZABBIX_USER` e `ZABBIX_PASSWORD` (padrão `http://localhost:8080`, `Admin`, `zabbix`).
 
 ```bash
 make zabbix-triggers-ok
-```
-
-Sem a porta `8080` exposta no host, rode dentro da rede Docker:
-
-```bash
-docker run --rm --network monitoramento-cpd_cpd-net -v "$PWD:/app" -w /app \
-  -e ZABBIX_URL="http://cpd-zabbix-web:8080/api_jsonrpc.php" \
-  monitoramento-cpd-e2e:latest python3 scripts/verificar_triggers_ok.py
 ```

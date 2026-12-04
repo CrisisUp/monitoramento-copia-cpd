@@ -22,10 +22,19 @@ def rpc(url: str, payload: dict, auth: str | None = None):
     return data["result"]
 
 
+def api_url(base: str) -> str:
+    """Aceita a raiz do frontend ou o endpoint completo (como configurar_zabbix.py)."""
+    base = base.strip().rstrip("/")
+    if base.endswith("/api_jsonrpc.php"):
+        return base
+    return f"{base}/api_jsonrpc.php"
+
+
 def main() -> int:
-    url = os.environ.get("ZABBIX_URL", "http://cpd-zabbix-web:8080/api_jsonrpc.php")
+    url = api_url(os.environ.get("ZABBIX_URL", "http://localhost:8080"))
     user = os.environ.get("ZABBIX_USER", "Admin")
-    password = os.environ.get("ZABBIX_PASS", "zabbix")
+    # ZABBIX_PASSWORD, como nos outros scripts; ZABBIX_PASS ainda é aceito.
+    password = os.environ.get("ZABBIX_PASSWORD") or os.environ.get("ZABBIX_PASS", "zabbix")
     # Padrão: todas as triggers do host. ZABBIX_TRIGGERS (IDs) restringe a lista.
     raw_triggers = os.environ.get("ZABBIX_TRIGGERS", "")
     trigger_ids = [t.strip() for t in raw_triggers.replace(",", " ").split() if t.strip()]

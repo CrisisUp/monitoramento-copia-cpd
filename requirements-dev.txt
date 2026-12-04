@@ -1,8 +1,7 @@
 # Dependências de desenvolvimento, lint e testes (pytest + ruff).
 # Instalação: python -m pip install -r requirements-dev.txt
+-r requirements.txt
 pytest==9.2.0
 pytest-mock==3.17.0
-python-dotenv==1.2.4
 jsonschema==4.26.0
-requests==2.34.2
 ruff==0.17.6

@@ -23,7 +23,6 @@ services:
       - mosquitto_log:/mosquitto/log
     networks:
       - cpd-net
-      - elo5-net
     healthcheck:
       test: ["CMD-SHELL", "mosquitto_sub -h localhost -p 1883 -t '$$SYS/broker/uptime' -C 1 -W 2 >/dev/null 2>&1 || exit 1"]
       interval: 15s
@@ -245,9 +244,6 @@ services:
 networks:
   cpd-net:
     driver: bridge
-  elo5-net:
-    external: true
-    name: elo5system2_elo5-net
 
 # ============================================================
 # Volumes

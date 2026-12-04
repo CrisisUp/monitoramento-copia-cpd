@@ -8,8 +8,9 @@ import urllib.parse
 import urllib.request
 
 PROM_URL = os.getenv("PROM_URL", "http://localhost:9090")
-GRAFANA_URL = os.getenv("GRAFANA_URL", "http://localhost:3000")
-HOSTS_ZABBIX = ("esp32-porta-01", "esp32-rack-01")
+GRAFANA_URL = os.getenv("GRAFANA_URL", f"http://localhost:{os.getenv('GRAFANA_PORT', '3000')}")
+# O único host com firmware (ADR-009); mesmo nome do provisionamento.
+HOSTS_ZABBIX = (os.getenv("ZABBIX_HOST", os.getenv("ESP32_RACK_HOST", "esp32-rack-01")),)
 
 SEV_NAMES = {
     "0": "Not classified",
@@ -257,6 +258,11 @@ def check_zabbix():
                 "expandExpression": True,
                 "sortfield": "description",
             })
+            itens = api.call("item.get", {
+                "hostids": [hostid],
+                "output": ["key_", "lastclock", "error", "state"],
+                "sortfield": "key_",
+            })
             macros = api.call("usermacro.get", {
                 "hostids": [hostid],
                 "output": ["macro", "value"],
@@ -267,6 +273,15 @@ def check_zabbix():
             for p in probs:
                 sev = SEV_NAMES.get(str(p["severity"]), str(p["severity"]))
                 print(f"    [sev={sev}] {p['name']} (eventid={p['eventid']})")
+
+            # Item sem dado ou com erro é a primeira coisa a ver quando um sensor "some".
+            com_erro = [i for i in itens if i.get("error") or str(i.get("state")) == "1"]
+            sem_dado = [i for i in itens if str(i.get("lastclock")) == "0" and i not in com_erro]
+            print(f"  Itens ({len(itens)}): {len(com_erro)} com erro, {len(sem_dado)} sem nenhum dado")
+            for i in com_erro:
+                print(f"    [ERRO] {i['key_']}: {i.get('error') or 'não suportado'}")
+            for i in sem_dado:
+                print(f"    [SEM DADO] {i['key_']}")
 
             print(f"  Triggers ({len(triggers)}):")
             for t in triggers:

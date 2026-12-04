@@ -36,4 +36,7 @@ make reset, make health, make backup, etc.).
 ## Referências
 
 - Makefile
-- scripts/setup.sh, reset.sh, health.sh, backup.sh
+- ~~scripts/setup.sh, reset.sh, health.sh, backup.sh~~ — removidos em 2026-12-04
+  (etapa 6 pós-auditoria): duplicavam alvos do Makefile e tinham divergido
+  (reset sem certificados, backup sem o Grafana). O Makefile é o único ponto
+  de entrada; `make reset` pede confirmação como o `reset.sh` pedia.

@@ -14,7 +14,7 @@ def _load_module():
 def _configure_env(monkeypatch, triggers: str = "25233 25232 25231"):
     monkeypatch.setenv("ZABBIX_URL", "http://cpd-zabbix-web:8080/api_jsonrpc.php")
     monkeypatch.setenv("ZABBIX_USER", "Admin")
-    monkeypatch.setenv("ZABBIX_PASS", "zabbix")
+    monkeypatch.setenv("ZABBIX_PASSWORD", "zabbix")
     monkeypatch.setenv("ZABBIX_TRIGGERS", triggers)
 
 
@@ -112,3 +112,10 @@ def test_sem_ids_verifica_todas_as_triggers_do_host(monkeypatch, capsys):
     assert pedidos[0]["host"] == "esp32-rack-01" and "triggerids" not in pedidos[0]
     out = capsys.readouterr().out
     assert "[OK]   Trigger 1" in out and "[FAIL] Trigger 2" in out
+
+
+def test_url_aceita_raiz_ou_endpoint():
+    mod = _load_module()
+    assert mod.api_url("http://localhost:8080") == "http://localhost:8080/api_jsonrpc.php"
+    assert mod.api_url("http://localhost:8080/") == "http://localhost:8080/api_jsonrpc.php"
+    assert mod.api_url("http://h:8080/api_jsonrpc.php") == "http://h:8080/api_jsonrpc.php"

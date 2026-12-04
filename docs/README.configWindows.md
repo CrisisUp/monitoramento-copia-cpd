@@ -525,7 +525,7 @@ Antes de considerar "produção pronta", verifique:
 □ HTTPS configurado (se aplicável)
 □ https://monitoramento.suaempresa.com/grafana/ abre o login
 □ pytest passa 20 testes
-□ make test funciona
+□ make health passa (e make lint)
 □ Backup configurado (make backup cria arquivo em backups/)
 □ .env não está no Git (git check-ignore .env)
 🚑 Troubleshooting

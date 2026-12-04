@@ -163,3 +163,23 @@ def test_main_nao_publica_nada_se_login_falha(tmp_path, monkeypatch):
     monkeypatch.setattr(suite, "snapshot_retidos", lambda: publicados.append("snapshot"))
     assert suite.main() == 1
     assert publicados == []
+
+
+def test_pareia_pelo_r_eventid_quando_a_trigger_dispara_de_novo(tmp_path, monkeypatch):
+    """Caso real: /ambiente resolvido (170) e disparado de novo no fim do teste (171).
+    Sem parear, o relatório usava 171 e 170 e mostrava rec=-120s."""
+    monkeypatch.setattr(suite, "REPORT_DIR", tmp_path)
+    problems = [
+        {"objectid": "25246", "eventid": "150", "clock": "1000", "r_eventid": "170", "name": "Sem /ambiente"},
+        {"objectid": "25246", "eventid": "171", "clock": "1300", "r_eventid": "0", "name": "Sem /ambiente"},
+    ]
+    recoveries = [{"objectid": "25246", "eventid": "170", "clock": "1180", "name": "Sem /ambiente"}]
+    suite.export_e2e_report(datetime.now(timezone.utc), ["25246"], problems, recoveries, "PASS")
+    t = json.loads((tmp_path / "e2e_latest.json").read_text(encoding="utf-8"))["triggers"][0]
+    assert (t["problem_eventid"], t["ok_eventid"], t["recovery_seconds"]) == ("150", "170", 180)
+
+
+def test_problem_ainda_aberto_nao_conta_como_recuperado():
+    p = {"objectid": "1", "eventid": "10", "clock": "100", "r_eventid": "0"}
+    ok_de_antes = {"objectid": "1", "eventid": "5", "clock": "50"}
+    assert suite.parear_eventos("1", [p], [ok_de_antes]) == (p, None)
