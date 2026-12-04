@@ -43,3 +43,4 @@ A jornada completa do projeto está documentada em 12 arquivos.
 | 008 | [windows-11-producao](adr/008-windows-11-producao.md) | Windows 11 como ambiente de produção (futuro) |
 | 009 | [contrato-payload-status](adr/009-contrato-payload-status.md) | Contrato de telemetria = firmware real; ingestão por assinatura (agent 2 MQTT) |
 | 010 | [dado-velho-e-causa-raiz](adr/010-dado-velho-e-causa-raiz.md) | Descarta reentrega de retidas; /ambiente parado; coletor e ponte como causa raiz |
+| 011 | [broker-so-mtls-com-acl](adr/011-broker-so-mtls-com-acl.md) | Sem anônimo nem WebSocket; 8883 com ACL por identidade do certificado |

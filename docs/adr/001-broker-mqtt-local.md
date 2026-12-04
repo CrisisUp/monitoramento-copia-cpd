@@ -1,6 +1,6 @@
 # ADR-001: Usar Mosquitto local em vez de broker público
 
-- **Status:** Aceito
+- **Status:** Aceito (o acesso anônimo foi substituído pelo ADR-011)
 - **Data:** 2026-11-12
 - **Autores:** Cristiano
 - **Contexto do projeto:** Fatia 0 (Base Docker)
@@ -40,7 +40,7 @@ o Mosquitto local **puxa** esses dados via **bridge MQTT** (ver ADR-002).
 - **Chown read-only** nos logs do container (cosmético, mas confunde).
 
 ### Neutras
-- O broker local usa **anônimo** por enquanto (aceitável em laboratório).
+- O broker local usa **anônimo** por enquanto (aceitável em laboratório). *Substituído pelo ADR-011: só mTLS com ACL por identidade.*
 - O `log_type notice` enche os logs, mas é útil para debug.
 
 ## Alternativas descartadas

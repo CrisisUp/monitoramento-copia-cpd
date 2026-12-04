@@ -5,7 +5,8 @@
 
 services:
   # ---------------------------------------------------------------
-  # Broker MQTT local (1883 interno/legado + 8883 mTLS + 9001 WS)
+  # Broker MQTT local: só mTLS (8883) exposto; 1883 só dentro do container
+  # para o healthcheck (ADR-011)
   # ---------------------------------------------------------------
   
   mosquitto:
@@ -13,10 +14,8 @@ services:
     container_name: cpd-mosquitto
     restart: unless-stopped
     ports:
-      - "1883:1883"
-      # Porta no host configurável (ex.: 8884 se a 8883 já estiver em uso)
+      # Só o mTLS fica exposto no host (ADR-011); porta configurável (ex.: 8884 se a 8883 estiver em uso)
       - "${MQTT_HOST_PORT:-8883}:8883"
-      - "9001:9001"
     volumes:
       - ./mosquitto/config:/mosquitto/config:ro
       - ./certs:/mosquitto/certs:ro
@@ -188,7 +187,15 @@ services:
     container_name: cpd-mosquitto-exporter
     restart: unless-stopped
     environment:
-      BROKER_ENDPOINT: "tcp://cpd-mosquitto:1883"
+      # mTLS com identidade própria (ACL: só lê $SYS)
+      BROKER_ENDPOINT: "ssl://cpd-mosquitto:8883"
+      MQTT_CA: /certs/ca.crt
+      MQTT_CERT: /certs/exporter.crt
+      MQTT_KEY: /certs/exporter.key
+    volumes:
+      - ./certs/ca.crt:/certs/ca.crt:ro
+      - ./certs/exporter.crt:/certs/exporter.crt:ro
+      - ./certs/exporter.key:/certs/exporter.key:ro
     ports:
       - "9234:9234"
     depends_on:

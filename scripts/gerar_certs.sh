@@ -8,6 +8,7 @@
 #                                        cpd-mosquitto, 127.0.0.1)
 #   zabbix-client.crt / .key             Cliente do zabbix-server e da suíte E2E
 #   client.crt / .key                    Cliente de operação (make mqtt-*)
+#   exporter.crt / .key                  mosquitto-exporter (só lê $SYS)
 #
 # Idempotente: não sobrescreve nada que já exista, a menos que receba --forcar.
 # Uso:  make certs            (roda num container, não precisa de openssl local)
@@ -23,7 +24,7 @@ if [ "${1:-}" = "--forcar" ]; then FORCAR=1; shift; fi
 DIR="${1:-certs}"
 DIAS_CA=3650
 DIAS_FOLHA=825
-CLIENTES="zabbix-client client"
+CLIENTES="zabbix-client client exporter"
 
 command -v openssl >/dev/null 2>&1 || { echo "❌ openssl não encontrado (use: make certs)"; exit 1; }
 mkdir -p "$DIR"
@@ -71,7 +72,7 @@ done
 # no bind mount; o diretório certs/ inteiro está no .gitignore.
 chmod 644 ./*.crt ./*.key
 
-for f in server zabbix-client client; do
+for f in server $CLIENTES; do
   openssl verify -CAfile ca.crt "$f.crt" >/dev/null || { echo "❌ $f.crt não valida contra a CA"; exit 1; }
 done
 echo "✅ Cadeia verificada em $(pwd)"

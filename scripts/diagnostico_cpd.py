@@ -171,11 +171,15 @@ def check_mosquitto():
 
 
 MQTT_CONTAINER = os.getenv("MQTT_CONTAINER", "cpd-mosquitto")
-MQTT_TOPIC = os.getenv("MQTT_TOPIC", "elo5/+/status")
+MQTT_TOPIC = os.getenv("MQTT_TOPIC_BASE", "publico/rack_monitor_ABCD1234") + "/#"
 MQTT_HOST = os.getenv("MQTT_HOST", "localhost")
-MQTT_PORT = os.getenv("MQTT_PORT", "1883")
-MQTT_USER = os.getenv("MQTT_USER", "")
-MQTT_PASSWORD = os.getenv("MQTT_PASSWORD", "")
+MQTT_PORT = os.getenv("MQTT_PORT", "8883")
+# Identidade de operação (ACL: lê os tópicos do rack); caminhos dentro do container.
+MQTT_TLS_ARGS = [
+    "--cafile", "/mosquitto/certs/ca.crt",
+    "--cert", "/mosquitto/certs/client.crt",
+    "--key", "/mosquitto/certs/client.key",
+]
 
 
 def check_mqtt_status():
@@ -185,14 +189,12 @@ def check_mqtt_status():
         "mosquitto_sub",
         "-h", MQTT_HOST,
         "-p", str(MQTT_PORT),
+        *MQTT_TLS_ARGS,
         "-t", MQTT_TOPIC,
+        "--retained-only",
         "-v",
         "-W", "2",
     ]
-    if MQTT_USER:
-        cmd.extend(["-u", MQTT_USER])
-    if MQTT_PASSWORD:
-        cmd.extend(["-P", MQTT_PASSWORD])
 
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=6)

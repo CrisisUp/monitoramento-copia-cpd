@@ -94,6 +94,18 @@ Além do provisionamento de hosts, itens e triggers, o `configurar_zabbix.py` mo
 * **Supressão de Tempestade de Alertas:** a cadeia de dependências segue o caminho do dado (coletor → ponte → LWT → heartbeat): as triggers de segurança e clima dependem das de liveness, que dependem da ponte e do coletor, então a falta de telemetria aponta o elo quebrado (ADR-010), evitando alertas em cascata durante quedas de energia ou rede. Os avisos de temperatura e umidade também dependem das respectivas triggers críticas.
 * **Árvore de Services e SLA Mensal (99.9%):** triggers são roteadas automaticamente por tags semânticas (`climatizacao`, `seguranca-fisica` e `conectividade`) para os subdomínios de **`CPD - Infraestrutura Crítica`**, com apuração contínua de SLA mensal (`America/Sao_Paulo`).
 
+## Segurança do broker (ADR-011)
+
+O broker local só aceita **mTLS na porta 8883** (no host: `MQTT_HOST_PORT`, padrão 8883). Não há acesso anônimo pela rede nem WebSocket; a 1883 escuta só dentro do container, para o healthcheck. A identidade é o CN do certificado (`make certs`), e as permissões estão em `mosquitto/config/acl-mtls.conf`:
+
+| Identidade | Pode |
+| :--- | :--- |
+| `zabbix-client` (agent 2) | ler os tópicos do rack e o estado da ponte |
+| `client` (operação, suíte E2E, `make mqtt-*`) | ler e publicar nos tópicos do rack |
+| `exporter` (mosquitto-exporter) | ler `$SYS` |
+
+Para inspecionar o broker com uma ferramenta externa, use `certs/ca.crt` com `certs/client.crt` e `certs/client.key` em `localhost:8883` (ou na `MQTT_HOST_PORT` definida no `.env`).
+
 ## Testes End-to-End (MQTT mTLS + Zabbix 7.0)
 
 A suíte `scripts/suite_testes_rack.py` publica os **payloads reais do firmware** (`tests/fixtures/firmware/`) nos tópicos reais do broker local via mTLS e confere, cenário a cenário (`invasao`, `porta`, `clima`, `sensor`, `lwt`, `ambiente`, `heartbeat`), os itens e a transição `PROBLEM` -> `OK` das triggers, localizadas pelo nome a partir de `configurar_zabbix.py`. Enquanto roda, simula o `/ambiente` e o `/heartbeat` periódicos do firmware e, no fim, restaura as mensagens retidas anteriores. Relatório em `reports/e2e_latest.json`. **Injeta dados no host real: use em ambiente de teste.**
