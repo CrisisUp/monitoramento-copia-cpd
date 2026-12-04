@@ -42,3 +42,4 @@ A jornada completa do projeto está documentada em 12 arquivos.
 | 007 | [windows-10-producao](adr/007-windows-10-producao.md) | Windows 10 como ambiente de produção (legado) |
 | 008 | [windows-11-producao](adr/008-windows-11-producao.md) | Windows 11 como ambiente de produção (futuro) |
 | 009 | [contrato-payload-status](adr/009-contrato-payload-status.md) | Contrato de telemetria = firmware real; ingestão por assinatura (agent 2 MQTT) |
+| 010 | [dado-velho-e-causa-raiz](adr/010-dado-velho-e-causa-raiz.md) | Descarta reentrega de retidas; /ambiente parado; coletor e ponte como causa raiz |

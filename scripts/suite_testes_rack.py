@@ -63,7 +63,15 @@ REPORT_DIR = Path(os.getenv("E2E_REPORT_DIR", "reports"))
 # MQTT
 # ============================================================
 def fixture(nome: str, **alteracoes: Any) -> Dict[str, Any]:
+    """Payload real do firmware com ``ts`` do momento, como o ESP32 envia.
+
+    O ``ts`` novo importa: o Zabbix descarta mensagem idêntica à anterior
+    (reentrega de retida), então um payload repetido não seria registrado.
+    """
     payload = json.loads((FIXTURES / f"{nome}.json").read_text(encoding="utf-8"))
+    if "ts" in payload:
+        payload["ts"] = datetime.now().strftime("%Y-%m-%dT%H:%M:%S.%f")
+        payload["time_source"] = "NTP"
     payload.update(alteracoes)
     return payload
 
@@ -108,17 +116,20 @@ class SimuladorFirmware(threading.Thread):
         super().__init__(daemon=True)
         self.intervalo = intervalo
         self.publicar = publicar or (lambda *a, **k: publish_mqtt(*a, **k))
-        self.ambiente = fixture("ambiente__normal")
+        self.ambiente = "ambiente__normal"
+        self.ambiente_alt: Dict[str, Any] = {}
+        self.ambiente_ativo = threading.Event()
+        self.ambiente_ativo.set()
         self.ativo = threading.Event()
         self.ativo.set()
         self._parar = threading.Event()
         self.uptime = 0
         self.erro: Optional[Exception] = None
 
-    def definir_ambiente(self, payload: Dict[str, Any]) -> None:
-        self.ambiente = payload
-        if self.ativo.is_set():
-            self.publicar("ambiente", payload, retain=True)
+    def definir_ambiente(self, nome: str, **alt: Any) -> None:
+        self.ambiente, self.ambiente_alt = nome, alt
+        if self.ativo.is_set() and self.ambiente_ativo.is_set():
+            self.publicar("ambiente", fixture(nome, **alt), retain=True)
 
     def run(self) -> None:
         while not self._parar.is_set():
@@ -126,7 +137,8 @@ class SimuladorFirmware(threading.Thread):
                 try:
                     self.uptime += int(self.intervalo)
                     self.publicar("heartbeat", fixture("heartbeat__rtc", uptime_s=self.uptime))
-                    self.publicar("ambiente", self.ambiente, retain=True)
+                    if self.ambiente_ativo.is_set():
+                        self.publicar("ambiente", fixture(self.ambiente, **self.ambiente_alt), retain=True)
                 except Exception as exc:  # registrado e reportado pelo cenário
                     self.erro = exc
             self._parar.wait(self.intervalo)
@@ -218,7 +230,7 @@ def _status(nome: str) -> Callable[[Contexto], None]:
 
 
 def _ambiente(nome: str, **alt: Any) -> Callable[[Contexto], None]:
-    return lambda ctx: ctx.sim.definir_ambiente(fixture(nome, **alt))
+    return lambda ctx: ctx.sim.definir_ambiente(nome, **alt)
 
 
 def _lwt(nome: str) -> Callable[[Contexto], None]:
@@ -227,6 +239,15 @@ def _lwt(nome: str) -> Callable[[Contexto], None]:
 
 def _silenciar(ctx: Contexto) -> None:
     ctx.sim.ativo.clear()
+
+
+def _parar_ambiente(ctx: Contexto) -> None:
+    ctx.sim.ambiente_ativo.clear()
+
+
+def _retomar_ambiente(ctx: Contexto) -> None:
+    ctx.sim.ambiente_ativo.set()
+    ctx.sim.definir_ambiente("ambiente__normal")
 
 
 def _retomar(ctx: Contexto) -> None:
@@ -248,6 +269,8 @@ CENARIOS: List[Cenario] = [
             _ambiente("ambiente__normal"), {"esp32.sensor_dht_ok": lambda v: v == "0"}, timeout=60),
     Cenario("lwt", ["lwt_offline"], _lwt("lwt__offline"), _lwt("lwt__online"),
             {"esp32.lwt": lambda v: v == "offline"}, timeout=60),
+    # Heartbeat vivo, /ambiente parado: {$ESP32.SEM_DADOS} + intervalo do timer.
+    Cenario("ambiente", ["sem_ambiente"], _parar_ambiente, _retomar_ambiente, timeout=210),
     # {$ESP32.SEM_DADOS} = 2m sem heartbeat + intervalo do timer.
     Cenario("heartbeat", ["sem_heartbeat"], _silenciar, _retomar, timeout=210),
 ]
@@ -256,7 +279,7 @@ CENARIOS: List[Cenario] = [
 def preparar(ctx: Contexto, ids: Dict[str, str]) -> None:
     _lwt("lwt__online")(ctx)
     _status("status__normal")(ctx)
-    ctx.sim.definir_ambiente(fixture("ambiente__normal"))
+    ctx.sim.definir_ambiente("ambiente__normal")
     aguardar_item(ctx.api, "esp32.lwt", lambda v: v == "online")
     aguardar_item(ctx.api, "esp32.estado", lambda v: v == "NORMAL")
     for slug, tid in ids.items():
@@ -420,6 +443,8 @@ def main() -> int:
         ids = resolver_triggers(api)
         alvo = [ids[s] for c in cenarios for s in c.slugs]
         print(f"[0] Triggers resolvidas pelo nome: {len(ids)} | sob teste: {len(alvo)}")
+        # As triggers do caminho do dado (agente, ponte) exigem derrubar
+        # containers: validadas à parte (ADR-009, etapa 2).
 
         snap = snapshot_retidos()
         sim = SimuladorFirmware()

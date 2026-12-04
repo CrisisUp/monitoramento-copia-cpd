@@ -93,6 +93,9 @@ services:
       ZBX_HOSTNAME: ${ZBX_AGENT_HOSTS:-esp32-rack-01}
       ZBX_SERVER_HOST: zabbix-server
       ZBX_PASSIVE_ALLOW: "false"
+      # Aviso de vida ao servidor: com 15 s o coletor parado é detectado bem antes
+      # dos 2 min do heartbeat do ESP32, então a causa raiz aparece primeiro.
+      ZBX_HEARTBEAT_FREQUENCY: "15"
     volumes:
       - ./zabbix/agent2/mqtt-cpd.conf:/etc/zabbix/zabbix_agent2.d/plugins.d/mqtt-cpd.conf:ro
       - ./certs/ca.crt:/etc/zabbix/certs/ca.crt:ro

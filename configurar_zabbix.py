@@ -68,6 +68,7 @@ VT_UNSIGNED = 3
 # item.type
 ITEM_AGENT_ACTIVE = 7
 ITEM_DEPENDENT = 18
+ITEM_INTERNAL = 5
 
 # Severidades
 SEV_INFO = 1
@@ -92,6 +93,7 @@ MACROS: List[Tuple[str, str]] = [
     ("{$PORTA.TEMPO}", "1m"),
     # Heartbeat a cada 30 s: 2 min = 4 batidas perdidas.
     ("{$ESP32.SEM_DADOS}", "2m"),
+    ("{$PONTE.TEMPO}", "1m"),
 ]
 
 
@@ -102,8 +104,8 @@ MACROS: List[Tuple[str, str]] = [
 class Item:
     nome: str
     chave: str
-    topico: str  # sufixo do tópico do firmware: ambiente, status, heartbeat, status/lwt
-    jsonpath: str
+    topico: str  # fonte (item mestre): ambiente, status, heartbeat, status/lwt ou ponte
+    jsonpath: Optional[str]  # None = o payload já é o valor
     value_type: int
     unidades: str = ""
     boolean: bool = False
@@ -113,7 +115,7 @@ class Item:
 
     def preprocessing(self) -> List[Dict[str, Any]]:
         handler = ERR_DISCARD if self.opcional else ERR_DEFAULT
-        passos = [_pp(PP_JSONPATH, self.jsonpath, handler)]
+        passos = [_pp(PP_JSONPATH, self.jsonpath, handler)] if self.jsonpath else []
         if self.boolean:
             passos.append(_pp(PP_BOOL_TO_DEC))
         if self.faixa is not None:
@@ -128,7 +130,23 @@ def _pp(tipo: int, params: str = "", handler: int = ERR_DEFAULT) -> Dict[str, An
     return {"type": tipo, "params": params, "error_handler": handler, "error_handler_params": ""}
 
 
+# Tópicos do firmware (sufixos de MQTT_TOPIC_BASE).
 TOPICOS: Tuple[str, ...] = ("ambiente", "status", "heartbeat", "status/lwt")
+# Estado da ponte broker público → local (1/0, retido), publicado pelo Mosquitto
+# (notifications em mosquitto/config/conf.d/ponte-emqx.conf).
+PONTE_TOPICO = os.getenv("MQTT_PONTE_ESTADO", "$SYS/broker/connection/cpd-ponte-emqx/state")
+# Disponibilidade das checagens ativas do agent 2 no host (0 desconhecida, 1 ok, 2 indisponível).
+AGENTE_KEY = "zabbix[host,active_agent,available]"
+
+
+def fontes(base: str = MQTT_TOPIC_BASE) -> Dict[str, str]:
+    """Fonte → tópico completo assinado por um item mestre mqtt.get."""
+    return {**{t: f"{base}/{t}" for t in TOPICOS}, "ponte": PONTE_TOPICO}
+
+
+def master_key(fonte: str, base: str = MQTT_TOPIC_BASE, sessao: str = MQTT_SESSION) -> str:
+    return f'mqtt.get[{sessao},"{fontes(base)[fonte]}"]'
+
 
 ITENS: Tuple[Item, ...] = (
     # /ambiente — a cada 30 s (fonte do clima)
@@ -150,6 +168,8 @@ ITENS: Tuple[Item, ...] = (
     Item("Uptime", "esp32.heartbeat", "heartbeat", "$.uptime_s", VT_UNSIGNED, "s"),
     # /status/lwt — online/offline
     Item("Conexão MQTT (LWT)", "esp32.lwt", "status/lwt", "$.status", VT_TEXT),
+    # Infraestrutura do caminho do dado
+    Item("Ponte com o broker público conectada", "cpd.ponte_emqx", "ponte", None, VT_UNSIGNED),
 )
 
 
@@ -164,12 +184,27 @@ class Trigger:
 
 
 TRIGGERS: Tuple[Trigger, ...] = (
-    # Liveness: as demais dependem destas para não alarmar em cascata.
+    # Caminho do dado (causa raiz): se o coletor ou a ponte caem, o dispositivo
+    # parece mudo; estas triggers dizem onde está o problema e suprimem o resto.
+    Trigger("agente", "Coletor MQTT (Zabbix agent 2) indisponível",
+            f"last({{H}}/{AGENTE_KEY})=2", SEV_HIGH, "conectividade"),
+    # O estado só é publicado quando muda: nodata() mede há quanto tempo está caída.
+    # A janela ignora quedas curtas (ex.: reinício do broker) e ainda vence os 2 min
+    # do heartbeat, então a causa raiz aparece antes do sintoma.
+    Trigger("ponte", "Ponte com o broker público desconectada há mais de {$PONTE.TEMPO}",
+            "last({H}/cpd.ponte_emqx)=0 and nodata({H}/cpd.ponte_emqx,{$PONTE.TEMPO})=1",
+            SEV_AVERAGE, "conectividade", ("agente",)),
+    # Liveness do dispositivo: as demais dependem destas para não alarmar em cascata.
     Trigger("lwt_offline", "Dispositivo desconectado do broker (LWT offline)",
-            'find({H}/esp32.lwt,,"like","offline")=1', SEV_AVERAGE, "conectividade"),
+            'find({H}/esp32.lwt,,"like","offline")=1', SEV_AVERAGE, "conectividade",
+            ("agente", "ponte")),
     Trigger("sem_heartbeat", "Sem heartbeat há {$ESP32.SEM_DADOS}",
             "nodata({H}/esp32.heartbeat,{$ESP32.SEM_DADOS})=1", SEV_AVERAGE, "conectividade",
-            ("lwt_offline",)),
+            ("agente", "ponte", "lwt_offline")),
+    # Heartbeat vivo mas /ambiente parado: sem isto o clima ficaria preso no último valor.
+    Trigger("sem_ambiente", "Sem leituras do /ambiente há {$ESP32.SEM_DADOS}",
+            f"nodata({{H}}/{master_key('ambiente')},{{$ESP32.SEM_DADOS}})=1", SEV_AVERAGE,
+            "climatizacao", ("lwt_offline", "sem_heartbeat")),
     # Segurança física
     Trigger("invasao", "Invasão ou emergência no rack",
             'find({H}/esp32.estado,,"regexp","^(INVASAO SALA|EMERGENCIA RACK)$")=1',
@@ -195,10 +230,6 @@ TRIGGERS: Tuple[Trigger, ...] = (
             "last({H}/esp32.sensor_dht_ok)=0", SEV_WARNING, "climatizacao",
             ("lwt_offline", "sem_heartbeat")),
 )
-
-
-def master_key(topico: str, base: str = MQTT_TOPIC_BASE, sessao: str = MQTT_SESSION) -> str:
-    return f'mqtt.get[{sessao},"{base}/{topico}"]'
 
 
 def trigger_description(host: str, trig: Trigger) -> str:
@@ -325,16 +356,23 @@ def _immutable_differs(current: Dict[str, Any], wanted: Dict[str, Any]) -> bool:
     return False
 
 
-def upsert_master_item(api: ZabbixAPI, host_id: str, topico: str) -> str:
-    """Item mestre mqtt.get (agent ativo): registra cada mensagem do tópico."""
+def upsert_master_item(api: ZabbixAPI, host_id: str, fonte: str) -> str:
+    """Item mestre mqtt.get (agent ativo): registra cada mensagem do tópico.
+
+    Descarta mensagem idêntica à anterior: ao reconectar (agent ou ponte), o
+    broker reentrega as retidas, que seriam gravadas como leitura nova e
+    esconderiam um dispositivo morto. Mensagens reais do firmware nunca se
+    repetem (trazem ``ts``); o estado da ponte só é publicado quando muda.
+    """
     payload = {
-        "name": f"MQTT {topico} (bruto)",
+        "name": f"MQTT {fonte} (bruto)",
         "delay": "0",  # mqtt.get é assinatura: a API 7.0 exige intervalo 0
         "history": "7d",
         "trends": "0",
         "tags": [{"tag": "fonte", "value": "mqtt"}],
+        "preprocessing": [_pp(PP_DISCARD_UNCHANGED)],
     }
-    return _upsert_item(api, host_id, master_key(topico), payload,
+    return _upsert_item(api, host_id, master_key(fonte), payload,
                         {"type": ITEM_AGENT_ACTIVE, "value_type": VT_TEXT})
 
 
@@ -345,11 +383,20 @@ def upsert_dependent_item(api: ZabbixAPI, host_id: str, master_id: str, item: It
         "units": item.unidades,
         "history": "31d",
         "trends": "365d" if item.value_type in (VT_FLOAT, VT_UNSIGNED) and not item.boolean else "0",
-        "preprocessing": item.preprocessing(),
         "tags": [{"tag": "topico", "value": item.topico}],
     }
+    if item.preprocessing():
+        payload["preprocessing"] = item.preprocessing()
     return _upsert_item(api, host_id, item.chave, payload,
                         {"type": ITEM_DEPENDENT, "master_itemid": master_id, "delay": "0"})
+
+
+def upsert_agent_availability_item(api: ZabbixAPI, host_id: str) -> str:
+    """Item interno: o servidor sabe se as checagens ativas do agent chegam."""
+    payload = {"name": "Coletor MQTT (agent 2) disponível", "delay": "1m", "history": "31d",
+               "trends": "0", "tags": [{"tag": "fonte", "value": "zabbix"}]}
+    return _upsert_item(api, host_id, AGENTE_KEY, payload,
+                        {"type": ITEM_INTERNAL, "value_type": VT_UNSIGNED})
 
 
 def prune_items(api: ZabbixAPI, host_id: str, keep_keys: Iterable[str]) -> List[str]:
@@ -492,10 +539,11 @@ def export_host(api: ZabbixAPI, host_id: str, path: str) -> None:
 def provision_rack(api: ZabbixAPI, group_id: str, host: str = RACK_HOST,
                    visible: str = RACK_VISIBLE) -> Dict[str, str]:
     host_id = upsert_host(api, host, visible, group_id)
-    masters = {t: upsert_master_item(api, host_id, t) for t in TOPICOS}
+    masters = {f: upsert_master_item(api, host_id, f) for f in fontes()}
     for item in ITENS:
         upsert_dependent_item(api, host_id, masters[item.topico], item)
-    prune_items(api, host_id, [master_key(t) for t in TOPICOS] + [i.chave for i in ITENS])
+    upsert_agent_availability_item(api, host_id)
+    prune_items(api, host_id, [master_key(f) for f in fontes()] + [i.chave for i in ITENS] + [AGENTE_KEY])
     upsert_macros(api, host_id, MACROS)
     ids = upsert_triggers(api, host_id, host)
     export_host(api, host_id, EXPORT_FILE)

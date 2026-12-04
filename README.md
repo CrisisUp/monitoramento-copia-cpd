@@ -76,8 +76,11 @@ Definidas em `TRIGGERS` no `configurar_zabbix.py` (fonte única; os IDs variam p
 
 | Trigger | Severidade | Expressão (resumo) |
 | :--- | :--- | :--- |
+| Coletor MQTT (Zabbix agent 2) indisponível | Alta | `last(zabbix[host,active_agent,available])=2` (ADR-010) |
+| Ponte com o broker público desconectada há mais de `{$PONTE.TEMPO}` (1m) | Média | `last(cpd.ponte_emqx)=0 and nodata(cpd.ponte_emqx,{$PONTE.TEMPO})=1` (ADR-010) |
 | Dispositivo desconectado do broker (LWT offline) | Média | `find(esp32.lwt,,"like","offline")=1` |
 | Sem heartbeat há `{$ESP32.SEM_DADOS}` (2m) | Média | `nodata(esp32.heartbeat,{$ESP32.SEM_DADOS})=1` |
+| Sem leituras do /ambiente há `{$ESP32.SEM_DADOS}` | Média | `nodata(<mestre /ambiente>,{$ESP32.SEM_DADOS})=1` (ADR-010) |
 | Invasão ou emergência no rack | Alta | `esp32.estado` = `INVASAO SALA` ou `EMERGENCIA RACK` |
 | Porta do rack aberta há mais de `{$PORTA.TEMPO}` (1m) | Média | `last(esp32.porta)=1 and nodata(esp32.porta,{$PORTA.TEMPO})=1` |
 | Temperatura crítica / em alerta | Alta / Aviso | `min(esp32.temp,1m)>{$TEMP.CRITICO}` (32) / `{$TEMP.ALERTA}` (28) |
@@ -88,16 +91,16 @@ Definidas em `TRIGGERS` no `configurar_zabbix.py` (fonte única; os IDs variam p
 
 Além do provisionamento de hosts, itens e triggers, o `configurar_zabbix.py` modela a dependência causal entre eventos e a visão executiva de disponibilidade no Zabbix 7.0:
 
-* **Supressão de Tempestade de Alertas:** as triggers de segurança e clima dependem das duas triggers de liveness (LWT offline e sem heartbeat), evitando alertas em cascata durante quedas de energia ou rede. Os avisos de temperatura e umidade também dependem das respectivas triggers críticas.
+* **Supressão de Tempestade de Alertas:** a cadeia de dependências segue o caminho do dado (coletor → ponte → LWT → heartbeat): as triggers de segurança e clima dependem das de liveness, que dependem da ponte e do coletor, então a falta de telemetria aponta o elo quebrado (ADR-010), evitando alertas em cascata durante quedas de energia ou rede. Os avisos de temperatura e umidade também dependem das respectivas triggers críticas.
 * **Árvore de Services e SLA Mensal (99.9%):** triggers são roteadas automaticamente por tags semânticas (`climatizacao`, `seguranca-fisica` e `conectividade`) para os subdomínios de **`CPD - Infraestrutura Crítica`**, com apuração contínua de SLA mensal (`America/Sao_Paulo`).
 
 ## Testes End-to-End (MQTT mTLS + Zabbix 7.0)
 
-A suíte `scripts/suite_testes_rack.py` publica os **payloads reais do firmware** (`tests/fixtures/firmware/`) nos tópicos reais do broker local via mTLS e confere, cenário a cenário (`invasao`, `porta`, `clima`, `sensor`, `lwt`, `heartbeat`), os itens e a transição `PROBLEM` -> `OK` das triggers, localizadas pelo nome a partir de `configurar_zabbix.py`. Enquanto roda, simula o `/ambiente` e o `/heartbeat` periódicos do firmware e, no fim, restaura as mensagens retidas anteriores. Relatório em `reports/e2e_latest.json`. **Injeta dados no host real: use em ambiente de teste.**
+A suíte `scripts/suite_testes_rack.py` publica os **payloads reais do firmware** (`tests/fixtures/firmware/`) nos tópicos reais do broker local via mTLS e confere, cenário a cenário (`invasao`, `porta`, `clima`, `sensor`, `lwt`, `ambiente`, `heartbeat`), os itens e a transição `PROBLEM` -> `OK` das triggers, localizadas pelo nome a partir de `configurar_zabbix.py`. Enquanto roda, simula o `/ambiente` e o `/heartbeat` periódicos do firmware e, no fim, restaura as mensagens retidas anteriores. Relatório em `reports/e2e_latest.json`. **Injeta dados no host real: use em ambiente de teste.**
 
 - **Gerar a PKI de desenvolvimento:** `make certs` cria `certs/` (CA, `server`, `zabbix-client` e `client`) num container, sem precisar de openssl local; é idempotente e `make certs FORCAR=1` regenera tudo. O `make setup` já chama esse alvo.
 - **Certificados mTLS:** `MQTT_CA_FILE=/app/certs/ca.crt`, `MQTT_CERT_FILE=/app/certs/client.crt` e `MQTT_KEY_FILE=/app/certs/client.key` via `.env`.
-- **Cenários:** `E2E_CENARIOS=invasao,porta` roda só os escolhidos (vazio = todos, ~7 min por causa das janelas reais das triggers).
+- **Cenários:** `E2E_CENARIOS=invasao,porta` roda só os escolhidos (vazio = todos, ~10 min por causa das janelas reais das triggers).
 
 ### Execução via Docker (`make e2e-image` e `make test-e2e`)
 

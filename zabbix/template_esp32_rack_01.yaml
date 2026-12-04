@@ -9,6 +9,25 @@ zabbix_export:
       groups:
         - name: CPD
       items:
+        - name: 'Ponte com o broker público conectada'
+          type: DEPENDENT
+          key: cpd.ponte_emqx
+          delay: '0'
+          master_item:
+            key: 'mqtt.get[cpd,"$SYS/broker/connection/cpd-ponte-emqx/state"]'
+          tags:
+            - tag: topico
+              value: ponte
+          triggers:
+            - expression: 'last(/esp32-rack-01/cpd.ponte_emqx)=0 and nodata(/esp32-rack-01/cpd.ponte_emqx,{$PONTE.TEMPO})=1'
+              name: '[esp32-rack-01] Ponte com o broker público desconectada há mais de {$PONTE.TEMPO}'
+              priority: AVERAGE
+              dependencies:
+                - name: '[esp32-rack-01] Coletor MQTT (Zabbix agent 2) indisponível'
+                  expression: 'last(/esp32-rack-01/zabbix[host,active_agent,available])=2'
+              tags:
+                - tag: servico
+                  value: conectividade
         - name: 'Estado do ambiente'
           type: DEPENDENT
           key: esp32.ambiente
@@ -108,8 +127,12 @@ zabbix_export:
               name: '[esp32-rack-01] Sem heartbeat há {$ESP32.SEM_DADOS}'
               priority: AVERAGE
               dependencies:
+                - name: '[esp32-rack-01] Coletor MQTT (Zabbix agent 2) indisponível'
+                  expression: 'last(/esp32-rack-01/zabbix[host,active_agent,available])=2'
                 - name: '[esp32-rack-01] Dispositivo desconectado do broker (LWT offline)'
                   expression: 'find(/esp32-rack-01/esp32.lwt,,"like","offline")=1'
+                - name: '[esp32-rack-01] Ponte com o broker público desconectada há mais de {$PONTE.TEMPO}'
+                  expression: 'last(/esp32-rack-01/cpd.ponte_emqx)=0 and nodata(/esp32-rack-01/cpd.ponte_emqx,{$PONTE.TEMPO})=1'
               tags:
                 - tag: servico
                   value: conectividade
@@ -162,6 +185,11 @@ zabbix_export:
             - expression: 'find(/esp32-rack-01/esp32.lwt,,"like","offline")=1'
               name: '[esp32-rack-01] Dispositivo desconectado do broker (LWT offline)'
               priority: AVERAGE
+              dependencies:
+                - name: '[esp32-rack-01] Coletor MQTT (Zabbix agent 2) indisponível'
+                  expression: 'last(/esp32-rack-01/zabbix[host,active_agent,available])=2'
+                - name: '[esp32-rack-01] Ponte com o broker público desconectada há mais de {$PONTE.TEMPO}'
+                  expression: 'last(/esp32-rack-01/cpd.ponte_emqx)=0 and nodata(/esp32-rack-01/cpd.ponte_emqx,{$PONTE.TEMPO})=1'
               tags:
                 - tag: servico
                   value: conectividade
@@ -331,6 +359,20 @@ zabbix_export:
               tags:
                 - tag: servico
                   value: climatizacao
+        - name: 'MQTT ponte (bruto)'
+          type: ZABBIX_ACTIVE
+          key: 'mqtt.get[cpd,"$SYS/broker/connection/cpd-ponte-emqx/state"]'
+          delay: '0'
+          history: 7d
+          value_type: TEXT
+          trends: '0'
+          preprocessing:
+            - type: DISCARD_UNCHANGED
+              parameters:
+                - ''
+          tags:
+            - tag: fonte
+              value: mqtt
         - name: 'MQTT ambiente (bruto)'
           type: ZABBIX_ACTIVE
           key: 'mqtt.get[cpd,"publico/rack_monitor_ABCD1234/ambiente"]'
@@ -338,9 +380,25 @@ zabbix_export:
           history: 7d
           value_type: TEXT
           trends: '0'
+          preprocessing:
+            - type: DISCARD_UNCHANGED
+              parameters:
+                - ''
           tags:
             - tag: fonte
               value: mqtt
+          triggers:
+            - expression: 'nodata(/esp32-rack-01/mqtt.get[cpd,"publico/rack_monitor_ABCD1234/ambiente"],{$ESP32.SEM_DADOS})=1'
+              name: '[esp32-rack-01] Sem leituras do /ambiente há {$ESP32.SEM_DADOS}'
+              priority: AVERAGE
+              dependencies:
+                - name: '[esp32-rack-01] Dispositivo desconectado do broker (LWT offline)'
+                  expression: 'find(/esp32-rack-01/esp32.lwt,,"like","offline")=1'
+                - name: '[esp32-rack-01] Sem heartbeat há {$ESP32.SEM_DADOS}'
+                  expression: 'nodata(/esp32-rack-01/esp32.heartbeat,{$ESP32.SEM_DADOS})=1'
+              tags:
+                - tag: servico
+                  value: climatizacao
         - name: 'MQTT heartbeat (bruto)'
           type: ZABBIX_ACTIVE
           key: 'mqtt.get[cpd,"publico/rack_monitor_ABCD1234/heartbeat"]'
@@ -348,6 +406,10 @@ zabbix_export:
           history: 7d
           value_type: TEXT
           trends: '0'
+          preprocessing:
+            - type: DISCARD_UNCHANGED
+              parameters:
+                - ''
           tags:
             - tag: fonte
               value: mqtt
@@ -358,6 +420,10 @@ zabbix_export:
           history: 7d
           value_type: TEXT
           trends: '0'
+          preprocessing:
+            - type: DISCARD_UNCHANGED
+              parameters:
+                - ''
           tags:
             - tag: fonte
               value: mqtt
@@ -368,12 +434,32 @@ zabbix_export:
           history: 7d
           value_type: TEXT
           trends: '0'
+          preprocessing:
+            - type: DISCARD_UNCHANGED
+              parameters:
+                - ''
           tags:
             - tag: fonte
               value: mqtt
+        - name: 'Coletor MQTT (agent 2) disponível'
+          type: INTERNAL
+          key: 'zabbix[host,active_agent,available]'
+          trends: '0'
+          tags:
+            - tag: fonte
+              value: zabbix
+          triggers:
+            - expression: 'last(/esp32-rack-01/zabbix[host,active_agent,available])=2'
+              name: '[esp32-rack-01] Coletor MQTT (Zabbix agent 2) indisponível'
+              priority: HIGH
+              tags:
+                - tag: servico
+                  value: conectividade
       macros:
         - macro: '{$ESP32.SEM_DADOS}'
           value: 2m
+        - macro: '{$PONTE.TEMPO}'
+          value: 1m
         - macro: '{$PORTA.TEMPO}'
           value: 1m
         - macro: '{$TEMP.ALERTA}'

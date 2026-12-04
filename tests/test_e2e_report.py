@@ -89,8 +89,16 @@ def test_trigger_ausente_falha_com_mensagem_clara():
 
 def test_cenarios_cobrem_todas_as_triggers_criticas():
     cobertas = {s for c in suite.CENARIOS for s in c.slugs}
-    criticas = {t.slug for t in suite.cz.TRIGGERS if "alerta" not in t.slug}
+    # alerta: suprimidas pela crítica; agente/ponte: exigem derrubar containers
+    criticas = {t.slug for t in suite.cz.TRIGGERS
+                if "alerta" not in t.slug and t.slug not in {"agente", "ponte"}}
     assert criticas <= cobertas
+
+
+def test_fixture_carimba_ts_novo_para_nao_ser_descartada_como_reentrega():
+    a, b = suite.fixture("ambiente__normal"), suite.fixture("ambiente__normal")
+    assert a["ts"] != b["ts"] and a["time_source"] == "NTP"
+    assert "ts" not in suite.fixture("lwt__online")
 
 
 def test_cenarios_publicam_apenas_fixtures_existentes(monkeypatch):

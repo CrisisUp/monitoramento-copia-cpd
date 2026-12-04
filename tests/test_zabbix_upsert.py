@@ -43,11 +43,11 @@ def _fixtures_do_topico(topico: str):
 
 
 # ---------- CONTRATO ----------
-def test_cada_item_le_um_topico_do_firmware():
-    assert {i.topico for i in ITENS} == set(TOPICOS)
+def test_cada_item_le_uma_fonte_assinada():
+    assert {i.topico for i in ITENS} == set(cz.fontes()) == set(TOPICOS) | {"ponte"}
 
 
-@pytest.mark.parametrize("item", ITENS, ids=lambda i: i.chave)
+@pytest.mark.parametrize("item", [i for i in ITENS if i.topico in TOPICOS], ids=lambda i: i.chave)
 def test_campo_do_item_existe_nos_payloads_reais(item):
     """O JSONPath de cada item aponta para um campo que o firmware envia."""
     campo = item.jsonpath.removeprefix("$.")
@@ -97,11 +97,38 @@ def test_master_key_usa_sessao_e_topico():
 
 # ---------- TRIGGERS ----------
 def test_triggers_referenciam_apenas_itens_do_contrato():
-    chaves = {i.chave for i in ITENS}
+    chaves = {i.chave for i in ITENS} | {master_key(f) for f in cz.fontes()} | {cz.AGENTE_KEY}
     for trig in TRIGGERS:
-        expr = trigger_expression("h", trig)
-        usadas = {seg.split(",")[0].split(")")[0] for seg in expr.split("/h/")[1:]}
-        assert usadas <= chaves, f"{trig.slug} usa {usadas - chaves}"
+        for seg in trigger_expression("h", trig).split("/h/")[1:]:
+            conhecida = any(seg.startswith(k + ",") or seg.startswith(k + ")") for k in chaves)
+            assert conhecida, f"{trig.slug}: chave desconhecida em {seg[:60]}"
+
+
+def test_caminho_do_dado_e_a_raiz_da_liveness():
+    """Coletor e ponte caídos não podem aparecer como 'dispositivo morto'."""
+    por_slug = {t.slug: t for t in TRIGGERS}
+    assert por_slug["agente"].depende_de == ()
+    assert por_slug["ponte"].depende_de == ("agente",)
+    for slug in ("lwt_offline", "sem_heartbeat"):
+        assert {"agente", "ponte"} <= set(por_slug[slug].depende_de)
+
+
+def test_ponte_ignora_quedas_curtas_mas_vence_o_heartbeat():
+    trig = next(t for t in TRIGGERS if t.slug == "ponte")
+    macros = dict(cz.MACROS)
+    assert "nodata({H}/cpd.ponte_emqx,{$PONTE.TEMPO})=1" in trig.expressao
+    assert int(macros["{$PONTE.TEMPO}"].rstrip("m")) < int(macros["{$ESP32.SEM_DADOS}"].rstrip("m"))
+
+
+def test_ambiente_parado_tem_trigger_propria():
+    trig = next(t for t in TRIGGERS if t.slug == "sem_ambiente")
+    assert f"nodata({{H}}/{master_key('ambiente')}," in trig.expressao
+
+
+def test_ponte_le_o_estado_publicado_pelo_mosquitto():
+    item = next(i for i in ITENS if i.chave == "cpd.ponte_emqx")
+    assert cz.fontes()["ponte"] == "$SYS/broker/connection/cpd-ponte-emqx/state"
+    assert item.jsonpath is None and item.preprocessing() == []
 
 
 def test_dependencias_apontam_para_triggers_anteriores():
@@ -198,14 +225,28 @@ def test_hosts_obsoletos_sao_removidos(zabbix_mock):
 
 
 # ---------- ITENS ----------
-def test_item_mestre_e_agent_ativo_com_intervalo_zero(zabbix_mock):
+def test_item_mestre_e_agent_ativo_com_intervalo_zero_e_descarta_reentrega(zabbix_mock):
     zabbix_mock.call.side_effect = [[], {"itemids": ["50740"]}]
     assert upsert_master_item(zabbix_mock, "10684", "heartbeat") == "50740"
     metodo, params = zabbix_mock.call.call_args_list[1].args
     assert metodo == "item.create"
     assert params["type"] == cz.ITEM_AGENT_ACTIVE and params["delay"] == "0"
     assert params["key_"].startswith("mqtt.get[")
-    assert "preprocessing" not in params
+    assert params["preprocessing"] == [cz._pp(PP_DISCARD_UNCHANGED)], "reentrega de retida tem de ser descartada"
+
+
+def test_item_sem_preprocessing_nao_envia_lista_vazia(zabbix_mock):
+    zabbix_mock.call.side_effect = [[], {"itemids": ["1"]}]
+    ponte = next(i for i in ITENS if i.chave == "cpd.ponte_emqx")
+    upsert_dependent_item(zabbix_mock, "10684", "50740", ponte)
+    assert "preprocessing" not in zabbix_mock.call.call_args_list[1].args[1]
+
+
+def test_disponibilidade_do_agente_e_item_interno(zabbix_mock):
+    zabbix_mock.call.side_effect = [[], {"itemids": ["7"]}]
+    cz.upsert_agent_availability_item(zabbix_mock, "10684")
+    params = zabbix_mock.call.call_args_list[1].args[1]
+    assert params["key_"] == cz.AGENTE_KEY and params["type"] == cz.ITEM_INTERNAL
 
 
 @pytest.mark.parametrize("item,trends", [
