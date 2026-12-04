@@ -15,7 +15,7 @@ Stack de monitoramento, segurança física e observabilidade do rack do CPD: o f
 
 ## Comandos Principais
 
-O `Makefile` é o ponto de entrada da operação (`make help` lista tudo). No Windows, use o Git Bash com `make` (`choco install make`).
+O `Makefile` é o ponto de entrada da operação (`make help` lista tudo). No Windows, rode o `make` pelo Git Bash (GNU Make 4.x: `winget install --id ezwinports.make -e`; detalhes em `docs/README.configWindows.md`).
 
     python -m pip install -r requirements.txt   # requests e python-dotenv para os scripts
     make setup     # primeira vez: certificados, stack (espera ficar saudável) e Zabbix provisionado
@@ -113,6 +113,8 @@ O broker local só aceita **mTLS na porta 8883** (no host: `MQTT_HOST_PORT`, pad
 | `zabbix-client` (agent 2) | ler os tópicos do rack e o estado da ponte |
 | `client` (operação, suíte E2E, `make mqtt-*`) | ler e publicar nos tópicos do rack |
 | `exporter` (mosquitto-exporter) | ler `$SYS` |
+
+Depois de editar uma ACL, rode `docker compose restart mosquitto`: na subida, o container copia as ACLs para dentro dele com dono `mosquitto` e permissão 0600, que o Mosquitto 2 exige.
 
 Para inspecionar o broker com uma ferramenta externa, use `certs/ca.crt` com `certs/client.crt` e `certs/client.key` em `localhost:8883` (ou na `MQTT_HOST_PORT` definida no `.env`).
 

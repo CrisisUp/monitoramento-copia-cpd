@@ -58,11 +58,12 @@ mensagens que ela traz não passam pela ACL dos clientes.
 ### Negativas
 - Ferramentas de terceiros (ex.: MQTT Explorer) precisam do certificado
   `client` para inspecionar o broker.
-- Avisos do Mosquitto 2.0 sobre dono e permissão dos arquivos de ACL: o bind
-  mount vindo do Windows não deixa ajustar. Hoje é só aviso; versões futuras
-  vão recusar os arquivos. A imagem está fixada em `eclipse-mosquitto:2.0`; se
-  for atualizada, os arquivos de configuração devem ser copiados para a imagem
-  com o dono certo.
+- ~~Avisos do Mosquitto 2.0 sobre dono e permissão dos arquivos de ACL~~
+  (resolvido): o bind mount vindo do Windows chega como root e 0777, então o
+  entrypoint do serviço copia as ACLs para `/mosquitto/acl`, dentro do
+  container, com dono `mosquitto` e permissão 0600. Por isso, depois de editar
+  uma ACL é preciso `docker compose restart mosquitto` (um SIGHUP relê a cópia
+  antiga).
 - A identidade `client` é compartilhada entre operação e suíte E2E e pode
   publicar como o dispositivo. Quando o firmware publicar direto no broker local
   (ADR-009, D4), ele terá identidade própria e a escrita do `client` deve ser

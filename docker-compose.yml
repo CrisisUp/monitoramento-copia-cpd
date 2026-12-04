@@ -13,6 +13,20 @@ services:
     image: eclipse-mosquitto:2.0
     container_name: cpd-mosquitto
     restart: unless-stopped
+    # As ACLs vêm de um bind mount (no Windows: root e 0777), e o Mosquitto 2
+    # avisa que versões futuras vão recusá-las. Antes de subir, copia para
+    # dentro do container com dono mosquitto e permissão 0600.
+    # Não usa o /docker-entrypoint.sh da imagem: o chown -R dele falha nas
+    # montagens somente leitura. O mosquitto, iniciado como root, passa
+    # sozinho para o usuário mosquitto.
+    # Depois de editar uma ACL: docker compose restart mosquitto.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        install -d -o mosquitto -g mosquitto -m 0700 /mosquitto/acl &&
+        install -o mosquitto -g mosquitto -m 0600 /mosquitto/config/acl-local.conf /mosquitto/config/acl-mtls.conf /mosquitto/acl/ &&
+        exec /usr/sbin/mosquitto -c /mosquitto/config/mosquitto.conf
     ports:
       # Só o mTLS fica exposto no host (ADR-011); porta configurável (ex.: 8884 se a 8883 estiver em uso)
       - "${MQTT_HOST_PORT:-8883}:8883"

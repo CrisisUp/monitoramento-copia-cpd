@@ -1,3 +1,0 @@
-services:
-  mosquitto:
-    entrypoint: ["/usr/sbin/mosquitto", "-c", "/mosquitto/config/mosquitto.conf"]
