@@ -61,6 +61,9 @@ Pior que inútil, ele enganava:
 - ESP32 mudo, clima sem medição e Zabbix fora do ar aparecem como tais.
 - Nenhuma credencial no HTML; quem não tem sessão no Grafana recebe 401.
 
+- Sai `js/integracao/schema.js`: validava o payload do firmware, que o painel
+  não lê mais (lê o que o Zabbix calculou); não era importado por nenhum módulo.
+
 ### Negativas
 - A página só funciona servida pelo Grafana e com sessão aberta (aberta fora
   dele, mostra "Zabbix indisponível: HTTP 401"). Para demonstrar sem Zabbix,
