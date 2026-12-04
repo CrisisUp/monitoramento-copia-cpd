@@ -1,9 +1,25 @@
 # ==============================================================================
 # Makefile — monitoramento-cpd (Rack 01 CPD | Mosquitto mTLS + Zabbix 7.0)
 #
-# Ponto de entrada único da operação (ADR-006). No Windows: Git Bash com make
-# (choco install make). Dependências Python: pip install -r requirements.txt
+# Ponto de entrada único da operação (ADR-006). No Windows: GNU Make
+# (winget install ezwinports.make) rodado no Git Bash.
+# Dependências Python: pip install -r requirements.txt
 # ==============================================================================
+
+# No Windows, as receitas precisam do bash do Git Bash. Fora dele (PowerShell,
+# cmd), o make cai no cmd.exe sem avisar e as receitas fazem outra coisa.
+ifeq ($(OS),Windows_NT)
+ifndef MSYSTEM
+$(error No Windows, rode o make pelo Git Bash (no PowerShell e no cmd as receitas não funcionam))
+endif
+# O Git Bash converte argumentos que parecem caminho (/mosquitto/certs/ca.crt
+# vira C:/Program Files/Git/mosquitto/...) ao chamar docker.exe; aqui eles
+# são caminhos dentro dos containers.
+export MSYS_NO_PATHCONV := 1
+export MSYS2_ARG_CONV_EXCL := *
+endif
+# Saída dos scripts Python em UTF-8 também no Windows (acentos e emojis).
+export PYTHONUTF8 := 1
 
 SHELL := /bin/bash
 .SHELLFLAGS := -euo pipefail -c
@@ -16,7 +32,7 @@ SHELL := /bin/bash
 # Python do .venv (Linux/macOS ou Windows); senão python3; senão python.
 PYTHON ?= $(firstword $(wildcard .venv/bin/python3 .venv/Scripts/python.exe) \
           $(shell python3 -c '' >/dev/null 2>&1 && echo python3 || echo python))
-OPEN_CMD := $(if $(filter Windows_NT,$(OS)),cmd //c start "",$(shell command -v open 2>/dev/null || command -v xdg-open 2>/dev/null || echo echo))
+OPEN_CMD := $(if $(filter Windows_NT,$(OS)),cmd.exe /c start "",$(shell command -v open 2>/dev/null || command -v xdg-open 2>/dev/null || echo echo))
 COMPOSE  := docker compose
 
 MQTT_CONTAINER  ?= cpd-mosquitto
@@ -124,9 +140,9 @@ health: ## Broker mTLS, ponte, Zabbix, Grafana e NOC 3D (sai com erro se algo fa
 	  0) falha "Ponte com broker.emqx.io desconectada (broker mTLS ok)" ;;
 	  *) falha "Broker mTLS sem resposta (container $(MQTT_CONTAINER), certs/client.*)" ;;
 	esac
-	curl -fsS -o /dev/null "$(ZABBIX_URL)" && ok "Zabbix ($(ZABBIX_URL))" || falha "Zabbix ($(ZABBIX_URL))"
-	curl -fsS -o /dev/null "$(GRAFANA_URL)/api/health" && ok "Grafana ($(GRAFANA_URL))" || falha "Grafana ($(GRAFANA_URL))"
-	curl -fsS -o /dev/null "$(NOC3D_URL)" && ok "NOC 3D (página)" || falha "NOC 3D ($(NOC3D_URL))"
+	curl -fsS "$(ZABBIX_URL)" >/dev/null && ok "Zabbix ($(ZABBIX_URL))" || falha "Zabbix ($(ZABBIX_URL))"
+	curl -fsS "$(GRAFANA_URL)/api/health" >/dev/null && ok "Grafana ($(GRAFANA_URL))" || falha "Grafana ($(GRAFANA_URL))"
+	curl -fsS "$(NOC3D_URL)" >/dev/null && ok "NOC 3D (página)" || falha "NOC 3D ($(NOC3D_URL))"
 	[ "$$falhas" -eq 0 ] || { echo "❌ $$falhas verificação(ões) falharam"; exit 1; }
 
 diagnostico: ## Diagnóstico detalhado (CHECKS="zabbix mqtt" restringe; padrão: tudo)

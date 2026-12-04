@@ -179,7 +179,7 @@ Windows 10/11	Sistema operacional	Já tem
 Docker Desktop	Roda a stack (Mosquitto, Zabbix, Grafana, Postgres)	https://www.docker.com/products/docker-desktop/
 WSL2	Necessário para o Docker Desktop no Windows	wsl --install (PowerShell Admin)
 Git	Clonar o repositório	https://git-scm.com/download/win
-Make	Rodar o Makefile	choco install make ou http://gnuwin32.sourceforge.net/packages/make.htm
+Make (GNU Make 4.x)	Rodar o Makefile, pelo Git Bash	winget install --id ezwinports.make -e
 Python 3	Rodar os scripts de IaC	https://www.python.org/downloads/windows/
 IIS	Servidor web para o proxy reverso	Enable-WindowsOptionalFeature -Online -FeatureName IIS-WebServerRole (PowerShell Admin)
 URL Rewrite	Módulo do IIS	https://www.iis.net/downloads/microsoft/url-rewrite
@@ -225,16 +225,15 @@ O que esperar: git version 2.x.x.windows.x
 
 1.3 Instalar Make
 powershell
-winget install --id GnuWin32.Make -e
-Ou, se preferir Chocolatey:
-
-powershell
-choco install make -y
-Teste:
+winget install --id ezwinports.make -e
+Feche e abra o terminal para o PATH novo valer. Teste:
 
 powershell
 make --version
-O que esperar: GNU Make 3.81 (ou superior).
+O que esperar: GNU Make 4.4.1 (precisa ser 3.82 ou superior; o GnuWin32 Make 3.81 não serve).
+
+Os alvos do Makefile rodam no **Git Bash**, que vem com o Git (1.2). Pelo
+PowerShell ou pelo cmd, o make para com o aviso "rode o make pelo Git Bash".
 
 1.4 Instalar Python 3
 powershell
