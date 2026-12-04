@@ -2,7 +2,6 @@
 
 [![Lint & Unit Tests](https://github.com/CrisisUp/monitoramento-cpd/actions/workflows/lint.yml/badge.svg?branch=main)](https://github.com/CrisisUp/monitoramento-cpd/actions/workflows/lint.yml)
 
-
 > 📖 **História e Evolução Arquitetural:** Leia [docs/JORNADA.md](docs/JORNADA.md) para acompanhar a narrativa completa de como o projeto evoluiu de um único ESP32 na bancada até a observabilidade crítica com mTLS, IaC, CI/CD, Trigger Dependencies e SLA de 99.9%.
 Stack de monitoramento, segurança física e observabilidade do rack do CPD: o firmware do ESP32 publica no broker público, uma ponte traz os tópicos para o broker local (só mTLS) e o Zabbix 7.0 os coleta, alarma e alimenta o Grafana e o NOC 3D.
 
@@ -52,28 +51,28 @@ Ao final de cada execução de `make test-rack` ou `make ci` (tanto em `PASS` qu
 
 Os IDs variam por instalação. Para cada trigger, o relatório pareia o primeiro PROBLEM com o OK que o resolveu (`r_eventid` do Zabbix), mesmo que a trigger dispare de novo na janela.
 
-```json
-{
-  "schema_version": "1.0",
-  "host": "esp32-rack-01",
-  "status": "PASS",
-  "started_at_utc": "2026-11-26T12:22:00.120411+00:00",
-  "finished_at_utc": "2026-11-26T12:22:18.842190+00:00",
-  "duration_seconds": 18.72,
-  "error": null,
-  "summary": { "total_triggers": 3, "passed": 3, "failed": 0 },
-  "triggers": [
-    {
-      "triggerid": "25239",
-      "name": "[esp32-rack-01] Temperatura crítica acima de 32°C",
-      "problem_eventid": "4182",
-      "problem_timestamp_utc": "2026-11-26T12:22:03.000000+00:00",
-      "ok_eventid": "4183",
-      "ok_timestamp_utc": "2026-11-26T12:22:08.000000+00:00",
-      "recovery_seconds": 5
-    }
-  ]
-}
+```markdown
+  {
+    "schema_version": "1.0",
+    "host": "esp32-rack-01",
+    "status": "PASS",
+    "started_at_utc": "2026-11-26T12:22:00.120411+00:00",
+    "finished_at_utc": "2026-11-26T12:22:18.842190+00:00",
+    "duration_seconds": 18.72,
+    "error": null,
+    "summary": { "total_triggers": 3, "passed": 3, "failed": 0 },
+    "triggers": [
+      {
+        "triggerid": "25239",
+        "name": "[esp32-rack-01] Temperatura crítica acima de 32°C",
+        "problem_eventid": "4182",
+        "problem_timestamp_utc": "2026-11-26T12:22:03.000000+00:00",
+        "ok_eventid": "4183",
+        "ok_timestamp_utc": "2026-11-26T12:22:08.000000+00:00",
+        "recovery_seconds": 5
+      }
+    ]
+  }
 ```
 
 ### Triggers Monitoradas no Zabbix (`esp32-rack-01`)
@@ -101,8 +100,8 @@ Definidas em `TRIGGERS` no `configurar_zabbix.py` (fonte única; os IDs variam p
 
 Além do provisionamento de hosts, itens e triggers, o `configurar_zabbix.py` modela a dependência causal entre eventos e a visão executiva de disponibilidade no Zabbix 7.0:
 
-* **Supressão de Tempestade de Alertas:** a cadeia de dependências segue o caminho do dado (coletor → ponte → LWT → heartbeat): as triggers de segurança e clima dependem das de liveness, que dependem da ponte e do coletor, então a falta de telemetria aponta o elo quebrado (ADR-010), evitando alertas em cascata durante quedas de energia ou rede. Os avisos de temperatura e umidade também dependem das respectivas triggers críticas.
-* **Árvore de Services e SLA Mensal (99.9%):** triggers são roteadas automaticamente por tags semânticas (`climatizacao`, `seguranca-fisica` e `conectividade`) para os subdomínios de **`CPD - Infraestrutura Crítica`**, com apuração contínua de SLA mensal (`America/Sao_Paulo`).
+- **Supressão de Tempestade de Alertas:** a cadeia de dependências segue o caminho do dado (coletor → ponte → LWT → heartbeat): as triggers de segurança e clima dependem das de liveness, que dependem da ponte e do coletor, então a falta de telemetria aponta o elo quebrado (ADR-010), evitando alertas em cascata durante quedas de energia ou rede. Os avisos de temperatura e umidade também dependem das respectivas triggers críticas.
+- **Árvore de Services e SLA Mensal (99.9%):** triggers são roteadas automaticamente por tags semânticas (`climatizacao`, `seguranca-fisica` e `conectividade`) para os subdomínios de **`CPD - Infraestrutura Crítica`**, com apuração contínua de SLA mensal (`America/Sao_Paulo`).
 
 ## Segurança do broker (ADR-011)
 
@@ -138,11 +137,8 @@ A suíte `scripts/suite_testes_rack.py` publica os **payloads reais do firmware*
 
 A suíte utiliza a imagem leve definida em `Dockerfile.e2e` (`debian:bookworm-slim` com `mosquitto-clients`, `python3`, `python3-requests`, `python3-dotenv` e `ca-certificates`) e o runner `scripts/run_e2e_docker.sh` para evitar reinstalação de pacotes e problemas de aspas/.ONESHELL no UCRT64:
 
-```bash
-
-make e2e-image
-make test-e2e
-```
+  make e2e-image
+  make test-e2e
 
 Variáveis opcionais (`.env` ou ambiente): `E2E_DOCKER_NETWORK` (padrão `monitoramento-cpd_cpd-net`), `MQTT_CONTAINER` (padrão `cpd-mosquitto`) e `E2E_DOCKER_IMAGE` (padrão `monitoramento-cpd-e2e:latest`).
 
@@ -150,6 +146,4 @@ Variáveis opcionais (`.env` ou ambiente): `E2E_DOCKER_NETWORK` (padrão `monito
 
 Verifica via API se todas as triggers do host `esp32-rack-01` estão em **OK** (`value=0`) e sai com erro se alguma não estiver; `ZABBIX_TRIGGERS="id1 id2"` restringe a lista. Usa `ZABBIX_URL`, `ZABBIX_USER` e `ZABBIX_PASSWORD` (padrão `http://localhost:8080`, `Admin`, `zabbix`).
 
-```bash
-make zabbix-triggers-ok
-```
+  make zabbix-triggers-ok

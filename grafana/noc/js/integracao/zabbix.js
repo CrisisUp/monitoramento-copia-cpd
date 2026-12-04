@@ -17,19 +17,19 @@
 
 /** Itens do contrato que a cena usa (ADR-009). */
 export const CHAVES_ITENS = Object.freeze([
-  'esp32.temp',
-  'esp32.umid',
-  'esp32.sensor_dht_ok',
-  'esp32.porta',
-  'esp32.estado',
-  'esp32.modo',
-  'esp32.lwt',
-  'esp32.heartbeat',
+  "esp32.temp",
+  "esp32.umid",
+  "esp32.sensor_dht_ok",
+  "esp32.porta",
+  "esp32.estado",
+  "esp32.modo",
+  "esp32.lwt",
+  "esp32.heartbeat",
 ]);
 
 /** Valores da tag `servico` das triggers (configurar_zabbix.py). */
-const SERVICO_CONECTIVIDADE = 'conectividade';
-const SERVICO_CLIMATIZACAO = 'climatizacao';
+const SERVICO_CONECTIVIDADE = "conectividade";
+const SERVICO_CLIMATIZACAO = "climatizacao";
 
 /** Severidades do Zabbix: 2 aviso, 3 média, 4 alta, 5 desastre. */
 const SEVERIDADE_CRITICA = 4;
@@ -46,13 +46,14 @@ const SEVERIDADE_AVISO = 2;
  * @param {string} caminho
  */
 export function raizGrafana(caminho) {
-  const i = typeof caminho === 'string' ? caminho.indexOf('/public/') : -1;
-  return i > 0 ? caminho.slice(0, i) : '';
+  const i = typeof caminho === "string" ? caminho.indexOf("/public/") : -1;
+  return i > 0 ? caminho.slice(0, i) : "";
 }
 
 /** URL absoluta (no mesmo servidor) para um caminho da API do Grafana. */
 export function urlGrafana(caminhoApi, caminhoPagina) {
-  if (/^(https?:)?\/\//.test(caminhoApi) || caminhoApi.startsWith('/')) return caminhoApi;
+  if (/^(https?:)?\/\//.test(caminhoApi) || caminhoApi.startsWith("/"))
+    return caminhoApi;
   return `${raizGrafana(caminhoPagina)}/${caminhoApi}`;
 }
 
@@ -61,16 +62,17 @@ export function urlGrafana(caminhoApi, caminhoPagina) {
  * @param {{ url: string, hostname: string, timeoutMs?: number }} config
  */
 export function criarClienteZabbix({ url, hostname, timeoutMs = 8000 }) {
-  if (!url || typeof url !== 'string') {
-    throw new TypeError('criarClienteZabbix: url é obrigatória');
+  if (!url || typeof url !== "string") {
+    throw new TypeError("criarClienteZabbix: url é obrigatória");
   }
-  if (!hostname || typeof hostname !== 'string' || !hostname.trim()) {
-    throw new TypeError('criarClienteZabbix: hostname é obrigatório');
+  if (!hostname || typeof hostname !== "string" || !hostname.trim()) {
+    throw new TypeError("criarClienteZabbix: hostname é obrigatório");
   }
 
   const urlLimpa = url.trim();
   const hostnameLimpo = hostname.trim();
-  const timeoutValido = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 8000;
+  const timeoutValido =
+    Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 8000;
   let hostIdCache = null;
 
   /**
@@ -82,26 +84,40 @@ export function criarClienteZabbix({ url, hostname, timeoutMs = 8000 }) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutValido);
     try {
-      const resposta = await fetch(urlLimpa, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        credentials: 'same-origin',
-        signal: controller.signal,
-        body: JSON.stringify({ method: metodo, params }),
+      // O Grafana espera que os parâmetros do Zabbix sejam enviados na URL
+      // (query string) e que o método HTTP seja GET para recursos de datasource.
+      const queryParams = new URLSearchParams({
+        method: metodo,
+        params: JSON.stringify(params),
       });
+
+      const urlCompleta = `${urlLimpa}?${queryParams.toString()}`;
+
+      const resposta = await fetch(urlCompleta, {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        credentials: "same-origin",
+        signal: controller.signal,
+      });
+
       const corpo = await resposta.json().catch(() => null);
       if (!resposta.ok) {
-        const detalhe = corpo?.message || corpo?.error || '';
-        throw new Error(`HTTP ${resposta.status} em ${metodo}${detalhe ? `: ${detalhe}` : ''}`);
+        const detalhe = corpo?.message || corpo?.error || "";
+        throw new Error(
+          `HTTP ${resposta.status} em ${metodo}${detalhe ? `: ${detalhe}` : ""}`,
+        );
       }
       if (corpo?.error) {
         const e = corpo.error;
-        const texto = typeof e === 'string' ? e : `${e.message ?? ''} ${e.data ?? ''}`.trim();
+        const texto =
+          typeof e === "string"
+            ? e
+            : `${e.message ?? ""} ${e.data ?? ""}`.trim();
         throw new Error(`${metodo}: ${texto}`);
       }
       return corpo?.result;
     } catch (e) {
-      if (e?.name === 'AbortError') {
+      if (e?.name === "AbortError") {
         throw new Error(`${metodo}: sem resposta em ${timeoutValido} ms`);
       }
       throw e;
@@ -112,11 +128,13 @@ export function criarClienteZabbix({ url, hostname, timeoutMs = 8000 }) {
 
   /** Retorna o hostid do host configurado (nome exato) ou `null`. */
   async function descobrirHost() {
-    const hosts = await chamar('host.get', {
-      output: ['hostid'],
+    const hosts = await chamar("host.get", {
+      output: ["hostid"],
       filter: { host: [hostnameLimpo] },
     });
-    return Array.isArray(hosts) && hosts[0]?.hostid ? String(hosts[0].hostid) : null;
+    return Array.isArray(hosts) && hosts[0]?.hostid
+      ? String(hosts[0].hostid)
+      : null;
   }
 
   /**
@@ -132,20 +150,20 @@ export function criarClienteZabbix({ url, hostname, timeoutMs = 8000 }) {
     }
     try {
       const [itens, triggers] = await Promise.all([
-        chamar('item.get', {
+        chamar("item.get", {
           hostids: hostIdCache,
-          output: ['key_', 'lastvalue', 'lastclock'],
+          output: ["key_", "lastvalue", "lastclock"],
           filter: { key_: CHAVES_ITENS },
         }),
-        chamar('trigger.get', {
+        chamar("trigger.get", {
           hostids: hostIdCache,
-          output: ['description', 'priority'],
+          output: ["description", "priority"],
           filter: { value: 1 },
           monitored: true,
           skipDependent: true,
           expandDescription: true,
-          selectTags: ['tag', 'value'],
-          selectItems: ['key_'],
+          selectTags: ["tag", "value"],
+          selectItems: ["key_"],
         }),
       ]);
       return converterSnapshot(itens, triggers);
@@ -167,15 +185,15 @@ export function converterSnapshot(itens, triggers) {
   for (const item of Array.isArray(itens) ? itens : []) {
     const clock = Number(item?.lastclock);
     // lastclock 0 = o item nunca recebeu valor.
-    if (typeof item?.key_ === 'string' && Number.isFinite(clock) && clock > 0) {
-      mapa[item.key_] = { valor: String(item.lastvalue ?? ''), clock };
+    if (typeof item?.key_ === "string" && Number.isFinite(clock) && clock > 0) {
+      mapa[item.key_] = { valor: String(item.lastvalue ?? ""), clock };
     }
   }
   const problemas = (Array.isArray(triggers) ? triggers : []).map((t) => ({
-    nome: String(t?.description ?? ''),
+    nome: String(t?.description ?? ""),
     severidade: Number(t?.priority) || 0,
-    servico: (t?.tags ?? []).find((x) => x?.tag === 'servico')?.value ?? '',
-    chaves: (t?.items ?? []).map((i) => String(i?.key_ ?? '')),
+    servico: (t?.tags ?? []).find((x) => x?.tag === "servico")?.value ?? "",
+    chaves: (t?.items ?? []).map((i) => String(i?.key_ ?? "")),
   }));
   return { itens: mapa, problemas };
 }
@@ -191,28 +209,38 @@ function numero(item) {
  * @param {Snapshot | null} snapshot  `null` = Zabbix inacessível.
  * @param {{ hostname?: string, servidores?: Array<{ id?: string, nome?: string }> }} [opcoes]
  */
-export function montarDadosOperacionais(snapshot, { hostname = '', servidores = [] } = {}) {
+export function montarDadosOperacionais(
+  snapshot,
+  { hostname = "", servidores = [] } = {},
+) {
   const itens = snapshot?.itens ?? {};
   const problemas = snapshot?.problemas ?? [];
   const recebeuAlgo = Object.keys(itens).length > 0;
 
-  const semConectividade = problemas.some((p) => p.servico === SERVICO_CONECTIVIDADE);
+  const semConectividade = problemas.some(
+    (p) => p.servico === SERVICO_CONECTIVIDADE,
+  );
   const online = Boolean(snapshot) && recebeuAlgo && !semConectividade;
 
   // Clima sem medição: /ambiente parado ou DHT22 inválido (o último valor
   // guardado é velho). As triggers de clima no Zabbix decidem os alertas.
   const ambienteParado = problemas.some(
-    (p) => p.servico === SERVICO_CLIMATIZACAO && p.chaves.some((k) => k.includes('/ambiente'))
+    (p) =>
+      p.servico === SERVICO_CLIMATIZACAO &&
+      p.chaves.some((k) => k.includes("/ambiente")),
   );
-  const dhtInvalido = numero(itens['esp32.sensor_dht_ok']) === 0;
+  const dhtInvalido = numero(itens["esp32.sensor_dht_ok"]) === 0;
   const climaValido = online && !ambienteParado && !dhtInvalido;
 
-  const porta = numero(itens['esp32.porta']);
-  const invasao = problemas.some((p) => p.chaves.includes('esp32.estado'));
+  const porta = numero(itens["esp32.porta"]);
+  const invasao = problemas.some((p) => p.chaves.includes("esp32.estado"));
 
   const resumo = {
     critico: problemas.some((p) => p.severidade >= SEVERIDADE_CRITICA),
-    aviso: problemas.some((p) => p.severidade >= SEVERIDADE_AVISO && p.severidade < SEVERIDADE_CRITICA),
+    aviso: problemas.some(
+      (p) =>
+        p.severidade >= SEVERIDADE_AVISO && p.severidade < SEVERIDADE_CRITICA,
+    ),
     lista: problemas.map((p) => p.nome),
   };
 
@@ -220,12 +248,12 @@ export function montarDadosOperacionais(snapshot, { hostname = '', servidores = 
     hostname,
     ambiente: {
       online,
-      temperatura: climaValido ? numero(itens['esp32.temp']) : null,
-      umidade: climaValido ? numero(itens['esp32.umid']) : null,
+      temperatura: climaValido ? numero(itens["esp32.temp"]) : null,
+      umidade: climaValido ? numero(itens["esp32.umid"]) : null,
       porta: porta === null ? null : porta !== 0 ? 1 : 0,
       invasoes: invasao ? 1 : 0,
-      estado: itens['esp32.estado']?.valor ?? null,
-      modo: itens['esp32.modo']?.valor ?? null,
+      estado: itens["esp32.estado"]?.valor ?? null,
+      modo: itens["esp32.modo"]?.valor ?? null,
       // O firmware não tem sensor de energia nem de água: a cena mostra "--".
       energia: null,
       agua: null,
@@ -234,8 +262,8 @@ export function montarDadosOperacionais(snapshot, { hostname = '', servidores = 
     // Os servidores do rack não são monitorados: aparecem sem estado (cinza).
     servidores: servidores.map((s, i) => ({
       id: String(s?.id ?? `srv-${i + 1}`),
-      nome: String(s?.nome ?? `SRV-${String(i + 1).padStart(2, '0')}`),
-      estado: 'sem-dados',
+      nome: String(s?.nome ?? `SRV-${String(i + 1).padStart(2, "0")}`),
+      estado: "sem-dados",
       cpu: null,
     })),
   };
