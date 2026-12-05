@@ -147,3 +147,32 @@ Variáveis opcionais (`.env` ou ambiente): `E2E_DOCKER_NETWORK` (padrão `monito
 Verifica via API se todas as triggers do host `esp32-rack-01` estão em **OK** (`value=0`) e sai com erro se alguma não estiver; `ZABBIX_TRIGGERS="id1 id2"` restringe a lista. Usa `ZABBIX_URL`, `ZABBIX_USER` e `ZABBIX_PASSWORD` (padrão `http://localhost:8080`, `Admin`, `zabbix`).
 
   make zabbix-triggers-ok
+
+## NOC 3D — Cenários de Manutenção, Incidentes, Permissão e Métricas
+
+### 1. Arquivos Envolvidos
+- **Catálogo JSON:** `grafana/noc/config/cenarios.manutencao.json`
+- **Constantes e definições:** `grafana/noc/js/constantes.js`
+- **Cena e simulação 3D:** `grafana/noc/js/cena.js`
+- **Testes automatizados (Vitest):** `tests/noc/js/cenarios-manutencao.test.js`
+
+### 2. Organização por Temas
+Os cenários são agrupados para facilitar leitura, simulação e validação sem duplicação ou omissão:
+- **`clima_hidrica`:** vazamentos, falhas de ar-condicionado/climatização, umidade elevada e cenários críticos de inundação (`tsunami_inundacao_cpd`).
+- **`energia_seguranca_fisica`:** queda de energia/UPS, controle de acesso físico e abertura da porta do rack.
+- **`rede_hardware`:** perda de redundância de rede, falhas em arranjos/discos RAID e superaquecimento localizado em um servidor específico.
+- **`preventiva_manutencao`:** rotinas preventivas e normalizações operacionais.
+
+### 3. Regra de Abertura da Porta do Rack (Permissão `admin` e Ação Manual)
+- A abertura da porta do rack ocorre **apenas por ação manual explícita**, sem agendamento prévio (`cron`/pré-horário) ou disparo automático ao carregar cenários ou telemetria.
+- Usuários sem perfil **`admin`** têm a abertura bloqueada e recebem aviso de divergência de permissão no HUD/painel, mantendo a porta fechada.
+
+### 4. Métricas Exibidas no HUD
+- **Ambiente:** `temperatura` (`°C`), `umidade` (`%`), `energia`, `agua` e status de conectividade (`online`).
+- **Servidores (`srv1`..`srv3` / `SRV-01`..`SRV-03`):** carga de `cpu` (`%`) e estado (`ok`, `atencao`, `alerta`), atualizados na chegada de telemetria ao vivo, na troca de cenário simulado ou na alteração de permissão.
+
+### 5. Como Rodar os Testes e Conferir o Repositório
+```bash
+cd "/Users/cristiano/Desktop/Senai Sao Caetano/monitoramento-cpd"
+npx vitest run --reporter=verbose
+git log -n 3 --oneline --decorate

@@ -12,9 +12,24 @@
       "umidade": 47
     },
     "servidores": [
-      { "id": "srv1", "nome": "SRV-01", "estado": "ok", "cpu": 25 },
-      { "id": "srv2", "nome": "SRV-02", "estado": "atencao", "cpu": 55 },
-      { "id": "srv3", "nome": "SRV-03", "estado": "ok", "cpu": 28 }
+      {
+        "id": "srv1",
+        "nome": "SRV-01",
+        "estado": "ok",
+        "cpu": 25
+      },
+      {
+        "id": "srv2",
+        "nome": "SRV-02",
+        "estado": "atencao",
+        "cpu": 55
+      },
+      {
+        "id": "srv3",
+        "nome": "SRV-03",
+        "estado": "ok",
+        "cpu": 28
+      }
     ],
     "silenciarGiroflex": false
   },
@@ -31,9 +46,24 @@
       "umidade": 43
     },
     "servidores": [
-      { "id": "srv1", "nome": "SRV-01", "estado": "alerta", "cpu": 64 },
-      { "id": "srv2", "nome": "SRV-02", "estado": "ok", "cpu": 31 },
-      { "id": "srv3", "nome": "SRV-03", "estado": "ok", "cpu": 26 }
+      {
+        "id": "srv1",
+        "nome": "SRV-01",
+        "estado": "alerta",
+        "cpu": 64
+      },
+      {
+        "id": "srv2",
+        "nome": "SRV-02",
+        "estado": "ok",
+        "cpu": 31
+      },
+      {
+        "id": "srv3",
+        "nome": "SRV-03",
+        "estado": "ok",
+        "cpu": 26
+      }
     ],
     "silenciarGiroflex": true
   },
@@ -50,9 +80,24 @@
       "umidade": 46
     },
     "servidores": [
-      { "id": "srv1", "nome": "SRV-01", "estado": "ok", "cpu": 22 },
-      { "id": "srv2", "nome": "SRV-02", "estado": "alerta", "cpu": 45 },
-      { "id": "srv3", "nome": "SRV-03", "estado": "atencao", "cpu": 52 }
+      {
+        "id": "srv1",
+        "nome": "SRV-01",
+        "estado": "ok",
+        "cpu": 22
+      },
+      {
+        "id": "srv2",
+        "nome": "SRV-02",
+        "estado": "alerta",
+        "cpu": 45
+      },
+      {
+        "id": "srv3",
+        "nome": "SRV-03",
+        "estado": "atencao",
+        "cpu": 52
+      }
     ],
     "silenciarGiroflex": true
   },
@@ -69,9 +114,24 @@
       "umidade": 58
     },
     "servidores": [
-      { "id": "srv1", "nome": "SRV-01", "estado": "ok", "cpu": 19 },
-      { "id": "srv2", "nome": "SRV-02", "estado": "ok", "cpu": 21 },
-      { "id": "srv3", "nome": "SRV-03", "estado": "atencao", "cpu": 48 }
+      {
+        "id": "srv1",
+        "nome": "SRV-01",
+        "estado": "ok",
+        "cpu": 19
+      },
+      {
+        "id": "srv2",
+        "nome": "SRV-02",
+        "estado": "ok",
+        "cpu": 21
+      },
+      {
+        "id": "srv3",
+        "nome": "SRV-03",
+        "estado": "atencao",
+        "cpu": 48
+      }
     ],
     "silenciarGiroflex": false
   },
@@ -88,9 +148,24 @@
       "umidade": 45
     },
     "servidores": [
-      { "id": "srv1", "nome": "SRV-01", "estado": "ok", "cpu": 27 },
-      { "id": "srv2", "nome": "SRV-02", "estado": "ok", "cpu": 24 },
-      { "id": "srv3", "nome": "SRV-03", "estado": "ok", "cpu": 25 }
+      {
+        "id": "srv1",
+        "nome": "SRV-01",
+        "estado": "ok",
+        "cpu": 27
+      },
+      {
+        "id": "srv2",
+        "nome": "SRV-02",
+        "estado": "ok",
+        "cpu": 24
+      },
+      {
+        "id": "srv3",
+        "nome": "SRV-03",
+        "estado": "ok",
+        "cpu": 25
+      }
     ],
     "silenciarGiroflex": true
   },
@@ -107,9 +182,330 @@
       "umidade": 46
     },
     "servidores": [
-      { "id": "srv1", "nome": "SRV-01", "estado": "atencao", "cpu": 8 },
-      { "id": "srv2", "nome": "SRV-02", "estado": "ok", "cpu": 39 },
-      { "id": "srv3", "nome": "SRV-03", "estado": "ok", "cpu": 30 }
+      {
+        "id": "srv1",
+        "nome": "SRV-01",
+        "estado": "atencao",
+        "cpu": 8
+      },
+      {
+        "id": "srv2",
+        "nome": "SRV-02",
+        "estado": "ok",
+        "cpu": 39
+      },
+      {
+        "id": "srv3",
+        "nome": "SRV-03",
+        "estado": "ok",
+        "cpu": 30
+      }
+    ],
+    "silenciarGiroflex": false
+  },
+  "falha_ar_condicionado": {
+    "descricao": "Simulação de falha no ar-condicionado com elevação crítica de temperatura",
+    "abrirPortaRack": false,
+    "ambiente": {
+      "online": true,
+      "energia": "ok",
+      "agua": "ok",
+      "porta": "fechada",
+      "invasoes": 0,
+      "temperatura": 34.5,
+      "umidade": 68
+    },
+    "servidores": [
+      {
+        "id": "SRV-01",
+        "nome": "Servidor Web",
+        "estado": "atencao",
+        "cpu": 82
+      },
+      {
+        "id": "SRV-02",
+        "nome": "Banco de Dados",
+        "estado": "alerta",
+        "cpu": 94
+      },
+      {
+        "id": "SRV-03",
+        "nome": "Monitoramento",
+        "estado": "atencao",
+        "cpu": 79
+      }
+    ],
+    "silenciarGiroflex": false
+  },
+  "queda_energia_bateria": {
+    "descricao": "Queda na rede elétrica com nobreak operando em modo bateria",
+    "abrirPortaRack": false,
+    "ambiente": {
+      "online": true,
+      "energia": "bateria",
+      "agua": "ok",
+      "porta": "fechada",
+      "invasoes": 0,
+      "temperatura": 24.8,
+      "umidade": 52
+    },
+    "servidores": [
+      {
+        "id": "SRV-01",
+        "nome": "Servidor Web",
+        "estado": "ok",
+        "cpu": 48
+      },
+      {
+        "id": "SRV-02",
+        "nome": "Banco de Dados",
+        "estado": "atencao",
+        "cpu": 74
+      },
+      {
+        "id": "SRV-03",
+        "nome": "Monitoramento",
+        "estado": "ok",
+        "cpu": 35
+      }
+    ],
+    "silenciarGiroflex": false
+  },
+  "alerta_invasao_fisica": {
+    "descricao": "Abertura não autorizada da porta do rack com contador de invasão ativo",
+    "abrirPortaRack": true,
+    "ambiente": {
+      "online": true,
+      "energia": "ok",
+      "agua": "ok",
+      "porta": "aberta",
+      "invasoes": 1,
+      "temperatura": 23.2,
+      "umidade": 49
+    },
+    "servidores": [
+      {
+        "id": "SRV-01",
+        "nome": "Servidor Web",
+        "estado": "ok",
+        "cpu": 42
+      },
+      {
+        "id": "SRV-02",
+        "nome": "Banco de Dados",
+        "estado": "ok",
+        "cpu": 39
+      },
+      {
+        "id": "SRV-03",
+        "nome": "Monitoramento",
+        "estado": "atencao",
+        "cpu": 68
+      }
+    ],
+    "silenciarGiroflex": false
+  },
+  "vazamento_critico_piso": {
+    "descricao": "Infiltração ativa detectada pelo sensor de água sob o piso elevado",
+    "abrirPortaRack": false,
+    "ambiente": {
+      "online": true,
+      "energia": "ok",
+      "agua": "vazamento",
+      "porta": "fechada",
+      "invasoes": 0,
+      "temperatura": 22.9,
+      "umidade": 78
+    },
+    "servidores": [
+      {
+        "id": "SRV-01",
+        "nome": "Servidor Web",
+        "estado": "alerta",
+        "cpu": 88
+      },
+      {
+        "id": "SRV-02",
+        "nome": "Banco de Dados",
+        "estado": "atencao",
+        "cpu": 71
+      },
+      {
+        "id": "SRV-03",
+        "nome": "Monitoramento",
+        "estado": "ok",
+        "cpu": 31
+      }
+    ],
+    "silenciarGiroflex": false
+  },
+  "vazamento_ar_condicionado": {
+    "descricao": "Vazamento de água do ar-condicionado com elevação de umidade e risco térmico no CPD",
+    "abrirPortaRack": false,
+    "ambiente": {
+      "online": true,
+      "energia": "ok",
+      "agua": "vazamento",
+      "porta": "fechada",
+      "invasoes": 0,
+      "temperatura": 29.4,
+      "umidade": 76
+    },
+    "servidores": [
+      {
+        "id": "SRV-01",
+        "nome": "Servidor Web",
+        "estado": "atencao",
+        "cpu": 78
+      },
+      {
+        "id": "SRV-02",
+        "nome": "Banco de Dados",
+        "estado": "alerta",
+        "cpu": 91
+      },
+      {
+        "id": "SRV-03",
+        "nome": "Monitoramento",
+        "estado": "atencao",
+        "cpu": 72
+      }
+    ],
+    "silenciarGiroflex": false
+  },
+  "perda_redundancia_rede": {
+    "descricao": "Perda de link redundante de rede com failover ativo e saturação de fila no host de monitoramento",
+    "abrirPortaRack": false,
+    "ambiente": {
+      "online": true,
+      "energia": 1,
+      "agua": 0,
+      "porta": 0,
+      "invasoes": 0,
+      "temperatura": 23.6,
+      "umidade": 46
+    },
+    "servidores": [
+      {
+        "id": "srv1",
+        "nome": "SRV-01",
+        "estado": "atencao",
+        "cpu": 66
+      },
+      {
+        "id": "srv2",
+        "nome": "SRV-02",
+        "estado": "atencao",
+        "cpu": 71
+      },
+      {
+        "id": "srv3",
+        "nome": "SRV-03",
+        "estado": "alerta",
+        "cpu": 87
+      }
+    ],
+    "silenciarGiroflex": false
+  },
+  "falha_disco_raid": {
+    "descricao": "Falha de unidade em arranjo RAID no servidor de armazenamento com reconstrução e alto I/O",
+    "abrirPortaRack": false,
+    "ambiente": {
+      "online": true,
+      "energia": 1,
+      "agua": 0,
+      "porta": 0,
+      "invasoes": 0,
+      "temperatura": 24.4,
+      "umidade": 47
+    },
+    "servidores": [
+      {
+        "id": "srv1",
+        "nome": "SRV-01",
+        "estado": "ok",
+        "cpu": 34
+      },
+      {
+        "id": "srv2",
+        "nome": "SRV-02",
+        "estado": "alerta",
+        "cpu": 91
+      },
+      {
+        "id": "srv3",
+        "nome": "SRV-03",
+        "estado": "ok",
+        "cpu": 29
+      }
+    ],
+    "silenciarGiroflex": false
+  },
+  "superaquecimento_servidor_unico": {
+    "descricao": "Superaquecimento localizado em um único servidor (cooler/fluxo interno) com ambiente estável",
+    "abrirPortaRack": false,
+    "ambiente": {
+      "online": true,
+      "energia": 1,
+      "agua": 0,
+      "porta": 0,
+      "invasoes": 0,
+      "temperatura": 24.2,
+      "umidade": 46
+    },
+    "servidores": [
+      {
+        "id": "srv1",
+        "nome": "SRV-01",
+        "estado": "alerta",
+        "cpu": 94
+      },
+      {
+        "id": "srv2",
+        "nome": "SRV-02",
+        "estado": "ok",
+        "cpu": 31
+      },
+      {
+        "id": "srv3",
+        "nome": "SRV-03",
+        "estado": "ok",
+        "cpu": 27
+      }
+    ],
+    "silenciarGiroflex": false
+  },
+  "tsunami_inundacao_cpd": {
+    "descricao": "Inundação extrema (cenário tsunami) com água, alta umidade, sobrecarga térmica e verificação de permissão admin para porta do rack",
+    "abrirPortaRack": true,
+    "ambiente": {
+      "online": true,
+      "energia": 0,
+      "agua": 1,
+      "porta": 0,
+      "invasoes": 0,
+      "temperatura": 31.8,
+      "umidade": 92
+    },
+    "servidores": [
+      {
+        "id": "srv1",
+        "nome": "SRV-01",
+        "estado": "alerta",
+        "cpu": 96
+      },
+      {
+        "id": "srv2",
+        "nome": "SRV-02",
+        "estado": "alerta",
+        "cpu": 93
+      },
+      {
+        "id": "srv3",
+        "nome": "SRV-03",
+        "estado": "atencao",
+        "cpu": 82
+      }
     ],
     "silenciarGiroflex": false
   }
