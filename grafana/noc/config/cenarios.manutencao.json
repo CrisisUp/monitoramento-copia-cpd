@@ -13,7 +13,8 @@
     },
     "servidores": [
       { "id": "srv1", "nome": "SRV-01", "estado": "ok", "cpu": 25 },
-      { "id": "srv2", "nome": "SRV-02", "estado": "ok", "cpu": 28 }
+      { "id": "srv2", "nome": "SRV-02", "estado": "atencao", "cpu": 55 },
+      { "id": "srv3", "nome": "SRV-03", "estado": "ok", "cpu": 28 }
     ],
     "silenciarGiroflex": false
   },
@@ -31,7 +32,8 @@
     },
     "servidores": [
       { "id": "srv1", "nome": "SRV-01", "estado": "alerta", "cpu": 64 },
-      { "id": "srv2", "nome": "SRV-02", "estado": "ok", "cpu": 31 }
+      { "id": "srv2", "nome": "SRV-02", "estado": "ok", "cpu": 31 },
+      { "id": "srv3", "nome": "SRV-03", "estado": "ok", "cpu": 26 }
     ],
     "silenciarGiroflex": true
   },
@@ -49,7 +51,8 @@
     },
     "servidores": [
       { "id": "srv1", "nome": "SRV-01", "estado": "ok", "cpu": 22 },
-      { "id": "srv2", "nome": "SRV-02", "estado": "alerta", "cpu": 45 }
+      { "id": "srv2", "nome": "SRV-02", "estado": "alerta", "cpu": 45 },
+      { "id": "srv3", "nome": "SRV-03", "estado": "atencao", "cpu": 52 }
     ],
     "silenciarGiroflex": true
   },
@@ -67,7 +70,8 @@
     },
     "servidores": [
       { "id": "srv1", "nome": "SRV-01", "estado": "ok", "cpu": 19 },
-      { "id": "srv2", "nome": "SRV-02", "estado": "ok", "cpu": 21 }
+      { "id": "srv2", "nome": "SRV-02", "estado": "ok", "cpu": 21 },
+      { "id": "srv3", "nome": "SRV-03", "estado": "atencao", "cpu": 48 }
     ],
     "silenciarGiroflex": false
   },
@@ -85,7 +89,8 @@
     },
     "servidores": [
       { "id": "srv1", "nome": "SRV-01", "estado": "ok", "cpu": 27 },
-      { "id": "srv2", "nome": "SRV-02", "estado": "ok", "cpu": 24 }
+      { "id": "srv2", "nome": "SRV-02", "estado": "ok", "cpu": 24 },
+      { "id": "srv3", "nome": "SRV-03", "estado": "ok", "cpu": 25 }
     ],
     "silenciarGiroflex": true
   },
@@ -102,8 +107,9 @@
       "umidade": 46
     },
     "servidores": [
-      { "id": "srv1", "nome": "SRV-01", "estado": "manutencao", "cpu": 8 },
-      { "id": "srv2", "nome": "SRV-02", "estado": "ok", "cpu": 39 }
+      { "id": "srv1", "nome": "SRV-01", "estado": "atencao", "cpu": 8 },
+      { "id": "srv2", "nome": "SRV-02", "estado": "ok", "cpu": 39 },
+      { "id": "srv3", "nome": "SRV-03", "estado": "ok", "cpu": 30 }
     ],
     "silenciarGiroflex": false
   }

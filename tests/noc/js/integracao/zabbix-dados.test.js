@@ -161,10 +161,13 @@ describe('criarClienteZabbix', () => {
     expect(snap.itens['esp32.temp'].valor).toBe('24.1');
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe('/api/x');
+    expect(init.method).toBe('POST');
     expect(init.credentials).toBe('same-origin');
     expect(JSON.parse(init.body)).toEqual({
+      jsonrpc: '2.0',
       method: 'host.get',
       params: { output: ['hostid'], filter: { host: ['esp32-rack-01'] } },
+      id: 1,
     });
     const trig = JSON.parse(fetchMock.mock.calls[2][1].body);
     expect(trig.params).toMatchObject({ filter: { value: 1 }, skipDependent: true });

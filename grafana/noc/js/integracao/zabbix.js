@@ -84,19 +84,19 @@ export function criarClienteZabbix({ url, hostname, timeoutMs = 8000 }) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutValido);
     try {
-      // O Grafana espera que os parâmetros do Zabbix sejam enviados na URL
-      // (query string) e que o método HTTP seja GET para recursos de datasource.
-      const queryParams = new URLSearchParams({
-        method: metodo,
-        params: JSON.stringify(params),
-      });
-
-      const urlCompleta = `${urlLimpa}?${queryParams.toString()}`;
-
-      const resposta = await fetch(urlCompleta, {
-        method: "GET",
-        headers: { Accept: "application/json" },
+      const resposta = await fetch(urlLimpa, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
         credentials: "same-origin",
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          method: metodo,
+          params,
+          id: 1,
+        }),
         signal: controller.signal,
       });
 
