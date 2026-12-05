@@ -336,7 +336,7 @@ const CENARIOS_MANUTENCAO = Object.freeze({
       Object.freeze({ id: 'srv3', nome: 'SRV-03', estado: 'ok', cpu: 30 }),
     ]),
     silenciarGiroflex: false,
-  })
+  }),
   falha_ar_condicionado: Object.freeze({
     descricao: 'Simulação de falha no ar-condicionado com elevação crítica de temperatura',
     abrirPortaRack: false,
@@ -431,7 +431,7 @@ const CENARIOS_MANUTENCAO = Object.freeze({
       Object.freeze({ id: 'srv3', nome: 'Monitoramento', estado: 'atencao', cpu: 72 }),
     ]),
     silenciarGiroflex: false,
-  })
+  }),
   perda_redundancia_rede: Object.freeze({
     descricao: 'Perda de link redundante de rede com failover ativo e saturação de fila no host de monitoramento',
     abrirPortaRack: false,
@@ -488,7 +488,7 @@ const CENARIOS_MANUTENCAO = Object.freeze({
       Object.freeze({ id: 'srv3', nome: 'SRV-03', estado: 'ok', cpu: 27 }),
     ]),
     silenciarGiroflex: false,
-  })
+  }),
   tsunami_inundacao_cpd: Object.freeze({
     descricao: 'Inundação extrema (cenário tsunami) com água, alta umidade, sobrecarga térmica e verificação de permissão admin para porta do rack',
     abrirPortaRack: true,

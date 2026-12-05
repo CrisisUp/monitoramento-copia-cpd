@@ -120,10 +120,14 @@ async function executarFabricaCena(fab, container, cfg) {
 
 async function inicializarCenaSegura(cfg) {
   const container = resolverContainerCena();
+  const modCena = await import('./cena.js').catch((err) => {
+    console.warn('[NOC 3D] falha ao importar ./cena.js:', err);
+    return null;
+  });
   const modulos = [
-    typeof window !== 'undefined' ? window : null,
-    await import('./cena.js').catch(() => null),
+    modCena,
     await import('../cena3d.js').catch(() => null),
+    typeof window !== 'undefined' ? window : null,
   ].filter(Boolean);
 
   for (const mod of modulos) {
