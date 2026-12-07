@@ -42,3 +42,15 @@ test-results/
 .backup-noc-*/
 grafana/noc/config/zabbix.local.json
 grafana/noc/config/*.local.json
+.env
+*.env
+!*.env.example
+*.pem
+*.key
+*.crt
+*.csr
+*.srl
+__pycache__/
+*.pyc
+node_modules/
+dist/
